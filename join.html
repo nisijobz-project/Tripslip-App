@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>เข้าร่วมทริป — Trip Split</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#EFEDE8">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TripSplit">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="theme.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="app.js"></script>
+<script>initTheme();</script>
+</head>
+<body>
+<div class="phone">
+  <div class="headbar">
+    <div class="back" id="btnBack">←</div>
+    <div class="title">เข้าร่วมทริป</div>
+  </div>
+  <div class="center-page" id="content">กำลังโหลด...</div>
+</div>
+
+<script>
+const box = () => document.getElementById('content');
+const FIELD = 'width:100%;height:46px;border-radius:12px;border:1px solid var(--border);padding:0 12px;font-size:16px;margin-top:10px;box-sizing:border-box;';
+
+async function load() {
+  document.getElementById('btnBack').addEventListener('click', () => location.href = 'index.html');
+  const { data: { session } } = await sb.auth.getSession();
+  if (session) {
+    await ensureProfile(session.user);
+    localStorage.removeItem('ts_pending_code');
+    const last = localStorage.getItem('ts_join_code');
+    if (last && (!qs('code') || qs('code').toUpperCase() === last)) return check(last);
+  }
+  form(session);
+}
+
+function form(session) {
+  box().innerHTML = `
+    <h2 style="margin:0;font-size:20px;color:var(--ink);">เข้าร่วมทริป</h2>
+    <input id="fName" maxlength="40" placeholder="ชื่อของคุณ" style="${FIELD}">
+    <input id="fCode" maxlength="6" placeholder="โค้ดทริป" autocapitalize="characters" style="${FIELD}">
+    <button id="btnJoin" class="btn btn-primary" style="margin-top:18px;">ขอเข้าร่วมทริป</button>`;
+  document.getElementById('fCode').value = qs('code') || '';
+  const meta = (session && session.user.user_metadata) || {};
+  document.getElementById('fName').value = meta.name || meta.full_name || '';
+  document.getElementById('btnJoin').addEventListener('click', () => request(session));
+}
+
+async function request(session) {
+  const name = document.getElementById('fName').value.trim();
+  const code = document.getElementById('fCode').value.trim().toUpperCase();
+  if (!name || !code) { toast('ใส่ชื่อและโค้ดทริปก่อนนะ'); return; }
+  const btn = document.getElementById('btnJoin');
+  btn.disabled = true;
+  if (!session) {
+    const { data, error } = await sb.auth.signInAnonymously({ options: { data: { name } } });
+    if (error) { toast('เข้าใช้งานไม่สำเร็จ: ' + error.message); btn.disabled = false; return; }
+    await ensureProfile(data.user);
+  }
+  const { error } = await sb.rpc('request_join', { p_code: code, p_name: name });
+  if (error) { toast('ส่งคำขอไม่สำเร็จ: ' + error.message); btn.disabled = false; return; }
+  localStorage.setItem('ts_join_code', code);
+  check(code);
+}
+
+async function check(code) {
+  const { data, error } = await sb.rpc('my_join_status', { p_code: code });
+  const r = data && data[0];
+  if (error || !r) { localStorage.removeItem('ts_join_code'); location.reload(); return; }
+  if (r.status === 'approved') { localStorage.removeItem('ts_join_code'); location.href = 'trip.html?id=' + r.trip_id; return; }
+  const rejected = r.status === 'rejected';
+  box().innerHTML = `
+    <div style="color:var(--ink);font-size:16px;">${rejected ? 'คำขอไม่ได้รับอนุมัติ' : 'ส่งคำขอแล้ว รอเจ้าของทริปอนุมัติ'}</div>
+    <button id="btnAgain" class="btn btn-outline" style="margin-top:18px;">${rejected ? 'ใส่โค้ดใหม่' : 'ตรวจสอบอีกครั้ง'}</button>`;
+  document.getElementById('btnAgain').addEventListener('click', () => {
+    if (!rejected) return check(code);
+    localStorage.removeItem('ts_join_code'); location.href = 'join.html';
+  });
+}
+
+function escapeHtml(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+load();
+</script>
+</body>
+</html>

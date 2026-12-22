@@ -1,0 +1,1269 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ทริป — Trip Split</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#EFEDE8">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TripSplit">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="theme.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="app.js"></script>
+<script>initTheme();</script>
+</head>
+<body>
+<div class="phone">
+  <div class="headbar">
+    <div class="back" id="btnBack">←</div>
+    <div class="title" id="tripTitle">กำลังโหลด...</div>
+    <span id="statusPill"></span>
+    <div class="back" id="btnMenu" style="margin-left:8px;">···</div>
+  </div>
+  <div id="tripSub" style="padding:2px 16px 0;font-size:12px;color:var(--faint);"></div>
+
+  <div class="subtabs">
+    <div class="subtab" data-tab="members">สมาชิก</div>
+    <div class="subtab" data-tab="expenses">ค่าใช้จ่าย</div>
+    <div class="subtab" data-tab="pot">กองกลาง</div>
+    <div class="subtab" data-tab="summary">สรุป</div>
+  </div>
+
+  <div id="fab" style="padding:10px 16px 2px;display:none;gap:8px;"></div>
+
+  <div class="scroll" id="scroll"></div>
+</div>
+
+<div id="modalRoot"></div>
+
+<script>
+let REQUESTS = [];
+let ME = null, TRIP = null, MEMBERS = [], INVITES = [], EXPENSES = [], SHARES = [], SETTLEMENTS = [], CONTRIBS = [];
+let LOAD_ERROR = null;
+const POT = 'pot'; // sentinel payer id for money spent out of the shared pot
+let TAB = qs('tab') || 'expenses';
+const tripId = qs('id');
+
+function P(userId) {
+  const m = MEMBERS.find(m => m.user_id === userId);
+  return m ? m.profile : { display_name: 'ผู้ใช้', avatar_url: null };
+}
+
+/* ---------- Shared pot (กองกลาง) ---------- */
+// Contributions are money already handed over; pot expenses spend it down.
+function potIn() { return CONTRIBS.reduce((a, c) => a + Number(c.amount), 0); }
+function potOut() { return EXPENSES.filter(e => e.paid_from_pot).reduce((a, e) => a + Number(e.amount), 0); }
+function potLeft() { return potIn() - potOut(); }
+
+function potByMember() {
+  const map = {};
+  CONTRIBS.forEach(c => { map[c.user_id] = (map[c.user_id] || 0) + Number(c.amount); });
+  return map;
+}
+
+async function load() {
+  ME = await requireAuth();
+  if (!ME || !tripId) { location.href = 'trips.html'; return; }
+  document.getElementById('btnBack').addEventListener('click', () => location.href = 'trips.html');
+  document.querySelectorAll('.subtab').forEach(el => el.addEventListener('click', () => { TAB = el.dataset.tab; render(); }));
+  document.getElementById('btnMenu').addEventListener('click', openTripMenu);
+
+  await fetchAll();
+  render();
+
+  sb.channel('trip-' + tripId)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses', filter: 'trip_id=eq.' + tripId }, async () => { await fetchAll(); render(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'settlements', filter: 'trip_id=eq.' + tripId }, async () => { await fetchAll(); render(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_members', filter: 'trip_id=eq.' + tripId }, async () => { await fetchAll(); render(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_contributions', filter: 'trip_id=eq.' + tripId }, async () => { await fetchAll(); render(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'join_requests', filter: 'trip_id=eq.' + tripId }, async () => { await fetchAll(); render(); })
+    .subscribe();
+}
+
+async function fetchAll() {
+  LOAD_ERROR = null;
+  const { data: trip, error: tripErr } = await sb.from('trips').select('*').eq('id', tripId).single();
+  if (tripErr) { toast('โหลดทริปไม่สำเร็จ: ' + tripErr.message); }
+  TRIP = trip;
+
+  const { data: members, error: memErr } = await sb.from('trip_members')
+    .select('user_id, role, is_traveler, profile:profiles!trip_members_user_id_profiles_fkey(id,display_name,avatar_url,email,nickname,phone,bank_code,bank_account,account_holder,qr_url,pay_method)')
+    .eq('trip_id', tripId);
+  if (memErr) { toast('โหลดสมาชิกไม่สำเร็จ: ' + memErr.message); }
+  MEMBERS = members || [];
+
+  const { data: invites, error: invErr } = await sb.from('trip_invites').select('*').eq('trip_id', tripId).eq('status', 'pending');
+  if (invErr) { toast('โหลดคำเชิญไม่สำเร็จ: ' + invErr.message); }
+  INVITES = invites || [];
+
+  // Only the owner gets rows back (enforced by RLS).
+  const { data: reqs } = await sb.from('join_requests').select('user_id, name').eq('trip_id', tripId).eq('status', 'pending');
+  REQUESTS = reqs || [];
+
+  const { data: expenses, error: expErr } = await sb.from('expenses')
+    .select('*, payer:profiles!expenses_payer_id_fkey(id,display_name,avatar_url)')
+    .eq('trip_id', tripId).order('created_at', { ascending: false });
+  if (expErr) { LOAD_ERROR = expErr.message; toast('โหลดค่าใช้จ่ายไม่สำเร็จ: ' + expErr.message); }
+  EXPENSES = expenses || [];
+
+  const expIds = EXPENSES.map(e => e.id);
+  const { data: shares, error: shareErr } = expIds.length
+    ? await sb.from('expense_shares').select('*').in('expense_id', expIds)
+    : { data: [], error: null };
+  if (shareErr) { toast('โหลดส่วนแบ่งไม่สำเร็จ: ' + shareErr.message); }
+  SHARES = shares || [];
+
+  const { data: contribs, error: conErr } = await sb.from('trip_contributions')
+    .select('*').eq('trip_id', tripId).order('created_at', { ascending: false });
+  if (conErr) { LOAD_ERROR = conErr.message; toast('โหลดเงินกองกลางไม่สำเร็จ: ' + conErr.message); }
+  CONTRIBS = contribs || [];
+
+  const { data: settlements, error: setErr } = await sb.from('settlements').select('*').eq('trip_id', tripId).eq('confirmed', true);
+  if (setErr) { toast('โหลดยอดโอนไม่สำเร็จ: ' + setErr.message); }
+  SETTLEMENTS = settlements || [];
+}
+
+function render() {
+  if (!TRIP) return;
+  document.getElementById('tripTitle').textContent = TRIP.name;
+  document.getElementById('tripSub').textContent = fmtDateRange(TRIP.start_date, TRIP.end_date) + ' · ' + TRIP.currency;
+  document.getElementById('statusPill').innerHTML = TRIP.status === 'open'
+    ? '<span class="pill pill-open">เปิดอยู่</span>' : '<span class="pill pill-closed">ปิดแล้ว</span>';
+  document.querySelectorAll('.subtab').forEach(el => el.classList.toggle('subtab-active', el.dataset.tab === TAB));
+  const fab = document.getElementById('fab');
+  const canWrite = TRIP.status === 'open';
+  const isOwner = TRIP.owner_id === ME.id;
+  const parts = [];
+
+  if (TAB === 'expenses' && canWrite) {
+    parts.push('<button class="btn btn-primary" id="btnAddExpense" style="flex:1;height:48px;border-radius:24px;">+ เพิ่มค่าใช้จ่าย</button>');
+    parts.push('<button class="btn btn-outline" id="btnAddMany" style="flex:0 0 104px;height:48px;border-radius:24px;font-size:13.5px;">หลายรายการ</button>');
+  }
+  if (TAB === 'pot' && canWrite) parts.push('<button class="btn btn-primary" id="btnAddContrib" style="flex:1;height:48px;border-radius:24px;">+ เก็บเงินเข้ากองกลาง</button>');
+  if (isOwner) {
+    parts.push(canWrite
+      ? '<button class="btn btn-danger" id="btnClose" style="' + (parts.length ? 'flex:0 0 116px;' : 'flex:1;') + 'height:48px;border-radius:24px;">ปิดทริป</button>'
+      : '<button class="btn btn-primary" id="btnReopen" style="flex:1;height:48px;border-radius:24px;">เปิดทริปอีกครั้ง</button>');
+  }
+
+  if (parts.length) {
+    fab.style.display = 'flex';
+    fab.innerHTML = parts.join('');
+    const add = document.getElementById('btnAddExpense');
+    if (add) add.addEventListener('click', () => openExpenseModal());
+    const many = document.getElementById('btnAddMany');
+    if (many) many.addEventListener('click', () => openBatchModal());
+    const contrib = document.getElementById('btnAddContrib');
+    if (contrib) contrib.addEventListener('click', () => openContribModal());
+    const cls = document.getElementById('btnClose');
+    if (cls) cls.addEventListener('click', closeTrip);
+    const reo = document.getElementById('btnReopen');
+    if (reo) reo.addEventListener('click', reopenTrip);
+  } else {
+    fab.style.display = 'none';
+  }
+
+  const el = document.getElementById('scroll');
+  // An RLS error must not look like an empty trip: say so out loud.
+  const banner = LOAD_ERROR ? '<div class="card card-static" style="border-color:rgba(179,69,43,.4);"><div style="font-size:13px;font-weight:600;color:var(--red);">โหลดข้อมูลบางส่วนไม่ได้</div><div style="margin-top:4px;font-size:11.5px;line-height:1.55;color:var(--muted);">' + escapeHtml(LOAD_ERROR) + '<br>รายการที่บันทึกไว้ยังอยู่ในฐานข้อมูล — รัน fix_rls_all.sql ใน Supabase แล้วรีเฟรช</div></div>' : '';
+
+  if (TAB === 'members') el.innerHTML = banner + renderMembers();
+  else if (TAB === 'expenses') el.innerHTML = banner + renderExpenses();
+  else if (TAB === 'pot') el.innerHTML = banner + renderPot();
+  else el.innerHTML = banner + renderSummary();
+
+  bindTabEvents();
+}
+
+function avatarHtml(profile, size) {
+  size = size || 38;
+  if (profile && profile.avatar_url) return `<img src="${profile.avatar_url}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;flex-shrink:0;">`;
+  const bg = avatarColor(profile ? profile.id : Math.random());
+  const ini = initials(profile ? profile.display_name : '?');
+  return `<div class="avatar" style="width:${size}px;height:${size}px;background:${bg};font-size:${size*0.4}px;">${ini}</div>`;
+}
+
+// Expenses whose shares still charge someone marked as not travelling.
+function staleSplits() {
+  const away = MEMBERS.filter(m => m.is_traveler === false).map(m => m.user_id);
+  if (!away.length) return [];
+  return EXPENSES.filter(e => SHARES.some(s => s.expense_id === e.id && away.includes(s.user_id) && Number(s.amount) > 0));
+}
+
+async function fixStaleSplits() {
+  const away = MEMBERS.filter(m => m.is_traveler === false).map(m => m.user_id);
+  const goers = travelers().map(m => m.user_id);
+  if (!goers.length) { toast('ต้องมีคนไปทริปอย่างน้อย 1 คน'); return; }
+  let fixed = 0, skipped = 0;
+  for (const e of staleSplits()) {
+    if (e.split_type === 'exact' && !e.paid_from_pot) { skipped++; continue; }
+    const keep = SHARES.filter(s => s.expense_id === e.id && !away.includes(s.user_id)).map(s => s.user_id);
+    const who = keep.length ? keep : goers;
+    const cents = Math.round(Number(e.amount) * 100);
+    const base = Math.floor(cents / who.length);
+    const rem = cents - base * who.length;
+    const rows = who.map((uid, i) => ({ expense_id: e.id, user_id: uid, amount: (base + (i < rem ? 1 : 0)) / 100 }));
+    await sb.from('expense_shares').delete().eq('expense_id', e.id);
+    const { error } = await sb.from('expense_shares').insert(rows);
+    if (error) { toast('คำนวณใหม่ไม่สำเร็จ: ' + error.message); return; }
+    fixed++;
+  }
+  toast('คำนวณใหม่ ' + fixed + ' รายการ' + (skipped ? ' · ' + skipped + ' รายการแบบระบุเองต้องแก้เอง' : ''));
+  await fetchAll(); render();
+}
+
+async function toggleTraveler(uid) {
+  const m = MEMBERS.find(x => x.user_id === uid);
+  if (!m) return;
+  const next = m.is_traveler === false;
+  if (!next && travelers().length <= 1) { toast('ต้องมีคนไปทริปอย่างน้อย 1 คน'); return; }
+  const { error } = await sb.rpc('set_traveler', { p_trip: tripId, p_user: uid, p_value: next });
+  if (error) { toast('บันทึกไม่สำเร็จ: ' + error.message + ' (รัน schema_traveler.sql หรือยัง?)'); return; }
+  toast(next ? 'ตั้งเป็นคนไปทริปแล้ว' : 'ตั้งเป็นไม่ได้ไปแล้ว · จะไม่ถูกหารค่าใช้จ่ายใหม่');
+  await fetchAll(); render();
+}
+
+/* ---------- Remove member / delete trip ---------- */
+function canRemove(m) {
+  if (m.user_id === TRIP.owner_id) return false;
+  return TRIP.owner_id === ME.id || m.user_id === ME.id;
+}
+
+function hasRecords(uid) {
+  return EXPENSES.some(e => e.payer_id === uid)
+    || SHARES.some(s => s.user_id === uid && Number(s.amount) > 0)
+    || CONTRIBS.some(c => c.user_id === uid)
+    || SETTLEMENTS.some(s => s.from_user === uid || s.to_user === uid);
+}
+
+async function removeMember(uid) {
+  const m = MEMBERS.find(x => x.user_id === uid);
+  if (!m) return;
+  const name = uid === ME.id ? 'คุณ' : (m.profile ? (m.profile.nickname || m.profile.display_name) : 'สมาชิก');
+
+  if (hasRecords(uid)) {
+    const msg = name + ' มีค่าใช้จ่ายหรือเงินกองกลางบันทึกอยู่ในทริปนี้ ถ้าลบออกยอดของทุกคนจะผิด\n\n'
+      + 'แนะนำ: ตั้งเป็น “ไม่ได้ไป” แทน (ระบบจะไม่หารคนนี้ในรายการใหม่) หรือลบ/แก้รายการของคนนี้ก่อนแล้วค่อยลบ\n\n'
+      + 'กด OK เพื่อตั้งเป็น “ไม่ได้ไป”';
+    if (confirm(msg) && m.is_traveler !== false) toggleTraveler(uid);
+    return;
+  }
+
+  const q = uid === ME.id ? 'ออกจากทริป “' + TRIP.name + '”?' : 'ลบ ' + name + ' ออกจากทริป?';
+  if (!confirm(q)) return;
+  const { error } = await sb.rpc('remove_trip_member', { p_trip: tripId, p_user: uid });
+  if (error) {
+    toast(error.message === 'HAS_RECORDS' ? 'คนนี้มีรายการเงินในทริป ลบไม่ได้ — ตั้งเป็น “ไม่ได้ไป” แทน' : 'ลบไม่สำเร็จ: ' + error.message + ' (รัน schema_delete.sql หรือยัง?)');
+    return;
+  }
+  if (uid === ME.id) { toast('ออกจากทริปแล้ว'); location.href = 'trips.html'; return; }
+  toast('ลบ ' + name + ' ออกจากทริปแล้ว');
+  await fetchAll(); render();
+}
+
+// For when the organiser can't go: pick a member to take over the trip.
+function openTransferModal() {
+  const others = MEMBERS.filter(m => m.user_id !== ME.id);
+  const root = document.getElementById('modalRoot');
+  if (!others.length) { toast('ยังไม่มีสมาชิกคนอื่นในทริป — เชิญเพื่อนเข้ามาก่อน'); return; }
+
+  let pick = (others.find(m => m.is_traveler !== false) || others[0]).user_id;
+  let away = true;
+
+  function draw() {
+    const rows = others.map(m => {
+      const on = m.user_id === pick;
+      const name = m.profile ? (m.profile.nickname || m.profile.display_name) : 'สมาชิก';
+      return '<div class="pick" data-pick="' + m.user_id + '" role="radio" aria-checked="' + on + '">'
+        + '<div class="pick-dot"><i></i></div>'
+        + avatarHtml(m.profile, 30)
+        + '<div style="flex:1;min-width:0;"><div class="pick-title">' + escapeHtml(name) + '</div>'
+        + '<div class="pick-sub">' + (m.is_traveler === false ? 'ไม่ได้ไปทริป' : 'ไปทริป') + '</div></div></div>';
+    }).join('');
+
+    root.innerHTML = `
+      <div class="modal-bg" id="toBg">
+        <div class="modal-sheet" onclick="event.stopPropagation()">
+          <h3>โอนความเป็นเจ้าของทริป</h3>
+          <div style="font-size:12.5px;line-height:1.6;color:var(--muted);">เจ้าของคนใหม่จะปิด/เปิดทริป ลบสมาชิก และลบทริปได้ ส่วนคุณจะยังอยู่ในทริปเป็นสมาชิกธรรมดา ดูยอดได้ตามปกติ</div>
+          <div class="rows" style="margin-top:14px;">${rows}</div>
+          <div class="pick" id="toAway" role="checkbox" aria-checked="${away}" style="margin-top:10px;padding:12px 4px;">
+            <div class="pick-dot" style="border-radius:7px;"><i style="border-radius:2px;"></i></div>
+            <div style="flex:1;min-width:0;">
+              <div class="pick-title">ตั้งฉันเป็น “ไม่ได้ไป” ด้วย</div>
+              <div class="pick-sub">รายการใหม่จะไม่หารคุณ (รายการเก่ากด “คำนวณใหม่” ในแท็บสมาชิก)</div>
+            </div>
+          </div>
+          <button class="btn btn-primary" id="toSave" style="margin-top:14px;border-radius:24px;">โอนให้คนนี้</button>
+          <button class="btn btn-outline" id="toCancel" style="margin-top:8px;border-radius:24px;">ยกเลิก</button>
+        </div>
+      </div>`;
+
+    const close = () => { root.innerHTML = ''; };
+    document.getElementById('toBg').addEventListener('click', close);
+    document.getElementById('toCancel').addEventListener('click', close);
+    root.querySelectorAll('[data-pick]').forEach(el => el.addEventListener('click', () => { pick = el.dataset.pick; draw(); }));
+    document.getElementById('toAway').addEventListener('click', () => { away = !away; draw(); });
+    document.getElementById('toSave').addEventListener('click', async () => {
+      const m = MEMBERS.find(x => x.user_id === pick);
+      const name = m && m.profile ? (m.profile.nickname || m.profile.display_name) : 'สมาชิก';
+      if (!confirm('โอนทริป “' + TRIP.name + '” ให้ ' + name + '? หลังโอนแล้วคุณจะกลับมาเป็นเจ้าของเองไม่ได้ ต้องให้ ' + name + ' โอนคืน')) return;
+      const btn = document.getElementById('toSave');
+      btn.disabled = true; btn.textContent = 'กำลังโอน...';
+      const { error } = await sb.rpc('transfer_trip_owner', { p_trip: tripId, p_new_owner: pick, p_mark_me_away: away });
+      if (error) { toast('โอนไม่สำเร็จ: ' + error.message + ' (รัน schema_transfer_owner.sql หรือยัง?)'); btn.disabled = false; btn.textContent = 'โอนให้คนนี้'; return; }
+      close();
+      toast('โอนให้ ' + name + ' แล้ว' + (away ? ' · ตั้งคุณเป็น “ไม่ได้ไป”' : ''));
+      await fetchAll(); render();
+    });
+  }
+  draw();
+}
+
+async function deleteTrip() {
+  const typed = prompt('ลบทริปนี้ถาวร รวมค่าใช้จ่าย กองกลาง และประวัติการโอนทั้งหมด กู้คืนไม่ได้\n\nพิมพ์ชื่อทริปเพื่อยืนยัน:\n' + TRIP.name);
+  if (typed === null) return;
+  if (typed.trim() !== TRIP.name.trim()) { toast('ชื่อทริปไม่ตรง ยกเลิกการลบ'); return; }
+  const { error } = await sb.rpc('delete_trip', { p_trip: tripId });
+  if (error) { toast('ลบไม่สำเร็จ: ' + error.message + ' (รัน schema_delete.sql หรือยัง?)'); return; }
+  toast('ลบทริปแล้ว');
+  setTimeout(() => { location.href = 'trips.html'; }, 600);
+}
+
+function renderMembers() {
+  const rows = MEMBERS.map(m => `
+    <div class="card card-static" style="display:flex;align-items:center;gap:12px;">
+      ${avatarHtml(m.profile)}
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:14.5px;font-weight:600;color:var(--ink);">${escapeHtml(m.profile ? m.profile.display_name : 'ผู้ใช้')}${m.user_id === ME.id ? ' (คุณ)' : ''}</div>
+        <div style="font-size:12px;color:var(--faint);">${escapeHtml(m.profile ? m.profile.email : '')}</div>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
+        ${m.role === 'owner' ? '<span class="pill pill-open">เจ้าของ</span>' : ''}
+        ${(m.user_id === ME.id || TRIP.owner_id === ME.id) && TRIP.status === 'open'
+          ? '<button data-travel="' + m.user_id + '" style="border:none;cursor:pointer;padding:5px 10px;border-radius:999px;font-size:11px;font-weight:600;font-family:inherit;background:' + (m.is_traveler !== false ? 'var(--green-tint)' : 'var(--fill)') + ';color:' + (m.is_traveler !== false ? 'var(--green-text)' : 'var(--faint)') + ';">' + (m.is_traveler !== false ? '✓ ไปทริป' : 'ไม่ได้ไป') + '</button>'
+          : (m.is_traveler === false ? '<span class="pill pill-closed">ไม่ได้ไป</span>' : '')}
+        ${canRemove(m) ? '<button data-remove="' + m.user_id + '" style="border:none;background:none;cursor:pointer;padding:2px 2px;font-size:11px;font-weight:600;font-family:inherit;color:var(--red);">' + (m.user_id === ME.id ? 'ออกจากทริป' : 'ลบออก') + '</button>' : ''}
+      </div>
+    </div>`).join('');
+
+  const stale = staleSplits();
+  const staleBox = stale.length ? `
+    <div class="card card-static" style="border-color:rgba(179,69,43,.4);">
+      <div style="font-size:13px;font-weight:600;color:var(--red);">มี ${stale.length} รายการที่ยังหารรวมคนที่ไม่ได้ไป</div>
+      <div style="margin-top:4px;font-size:11.5px;line-height:1.55;color:var(--muted);">รายการแบบหารเท่ากันจะคำนวณใหม่ให้หารเฉพาะคนที่ไปทริป ส่วนรายการแบบระบุเองให้แก้ทีละรายการ</div>
+      ${TRIP.status === 'open' ? '<button class="btn btn-primary" id="btnFixSplits" style="margin-top:10px;height:40px;border-radius:20px;font-size:13px;">คำนวณใหม่ให้ถูกต้อง</button>' : ''}
+    </div>` : '';
+
+  const pending = INVITES.map(iv => `
+    <div class="card card-static" style="display:flex;align-items:center;gap:12px;">
+      <div class="avatar" style="width:38px;height:38px;background:var(--disabled);">${initials(iv.email)}</div>
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:14.5px;color:var(--ink);">${escapeHtml(iv.email)}</div>
+        <div style="font-size:12px;color:var(--faint);">ยังไม่เข้าร่วม</div>
+      </div>
+      <span class="pill pill-pending">รอตอบรับ</span>
+    </div>`).join('');
+
+  const requests = REQUESTS.map(r => `
+    <div class="card card-static" style="display:flex;align-items:center;gap:8px;">
+      <div style="flex:1;min-width:0;font-size:14.5px;color:var(--ink);">${escapeHtml(r.name)}</div>
+      <button class="btn btn-primary" data-req="${r.user_id}" data-ok="1" style="width:76px;height:36px;">อนุมัติ</button>
+      <button class="btn btn-outline" data-req="${r.user_id}" data-ok="0" style="width:76px;height:36px;">ปฏิเสธ</button>
+    </div>`).join('');
+
+  const link = location.origin + location.pathname.replace('trip.html', 'join.html') + '?code=' + TRIP.invite_code;
+
+  const inviteBox = TRIP.status === 'open' ? `
+    <div class="section-label">เชิญเพื่อนเพิ่ม</div>
+    <div class="card card-static">
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">แชร์ลิงก์นี้ให้เพื่อน หรือบอกโค้ด <b>${TRIP.invite_code}</b> แล้วรอคุณอนุมัติ</div>
+      <div style="display:flex;gap:8px;">
+        <input readonly value="${link}" style="flex:1;height:40px;border-radius:10px;border:1px solid var(--border);padding:0 10px;font-size:12px;color:var(--muted);">
+        <button class="btn btn-outline" id="btnCopyLink" style="width:70px;height:40px;">คัดลอก</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px;">
+        <input id="inviteEmail" type="email" placeholder="อีเมล Gmail ของเพื่อน" style="flex:1;height:40px;border-radius:10px;border:1px solid var(--border);padding:0 10px;font-size:13px;">
+        <button class="btn btn-outline" id="btnInviteEmail" style="width:70px;height:40px;">เพิ่ม</button>
+      </div>
+    </div>` : '';
+
+  const handover = (TRIP.owner_id === ME.id && MEMBERS.length > 1)
+    ? '<div class="card" id="btnHandover" style="display:flex;align-items:center;gap:12px;cursor:pointer;"><div class="row-icon" style="width:36px;height:36px;">⇄</div><div style="flex:1;min-width:0;"><div style="font-size:14px;font-weight:600;color:var(--ink);">ไปไม่ได้แล้ว?</div><div style="margin-top:2px;font-size:11.5px;color:var(--faint);">โอนทริปให้เพื่อนดูแลต่อ ทริปยังเดินต่อได้ตามปกติ</div></div><div style="color:var(--faint);font-size:15px;">›</div></div>'
+    : '';
+  return `<div class="section-label">เข้าร่วมแล้ว (${MEMBERS.length}) · ไปทริป ${MEMBERS.filter(m => m.is_traveler !== false).length} คน</div>${staleBox}${requests ? '<div class="section-label">รออนุมัติ</div>' + requests : ''}${handover}${rows}
+    ${pending ? '<div class="section-label">รอตอบรับ</div>' + pending : ''}
+    ${inviteBox}`;
+}
+
+function renderExpenses() {
+  if (!EXPENSES.length) return '<div class="empty">ยังไม่มีรายการค่าใช้จ่าย<br>' + (TRIP.status === 'open' ? 'กดปุ่ม “+ เพิ่มค่าใช้จ่าย” ด้านบน' : '') + '</div>';
+  const catName = id => (CATS.find(c => c.id === id) || { name: 'อื่นๆ' }).name;
+  return EXPENSES.map(e => `
+    <div class="card" data-expense="${e.id}" style="display:flex;align-items:center;gap:12px;cursor:pointer;">
+      ${e.paid_from_pot ? '<div class="row-icon" style="width:38px;height:38px;">ฅ</div>' : avatarHtml(e.payer)}
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:14.5px;font-weight:600;color:var(--ink);">${escapeHtml(e.title)}</div>
+        <div style="font-size:12px;color:var(--faint);">${e.paid_from_pot ? 'จ่ายจากกองกลาง' : escapeHtml(e.payer ? e.payer.display_name : '') + ' จ่าย'} · ${catName(e.category)}</div>
+      </div>
+      <div style="text-align:right;flex-shrink:0;">
+        <div style="font-size:15px;font-weight:600;color:var(--ink);">${money(e.amount, TRIP.currency)}</div>
+        <div style="margin-top:2px;font-size:10.5px;color:var(--faint);">${canEdit(e) ? 'แตะเพื่อแก้ไข / ลบ' : 'แตะเพื่อดูรายละเอียด'}</div>
+      </div>
+    </div>`).join('');
+}
+
+function renderSummary() {
+  const balances = {};
+  MEMBERS.forEach(m => balances[m.user_id] = 0);
+  // Pot expenses have no payer: the money was already credited when it was
+  // handed in, so only the shares below are charged for them.
+  EXPENSES.forEach(e => { if (!e.paid_from_pot) balances[e.payer_id] = (balances[e.payer_id] || 0) + Number(e.amount); });
+  CONTRIBS.forEach(c => { balances[c.user_id] = (balances[c.user_id] || 0) + Number(c.amount); });
+  SHARES.forEach(s => { balances[s.user_id] = (balances[s.user_id] || 0) - Number(s.amount); });
+  SETTLEMENTS.forEach(s => { balances[s.from_user] = (balances[s.from_user] || 0) + Number(s.amount); balances[s.to_user] = (balances[s.to_user] || 0) - Number(s.amount); });
+
+  const total = EXPENSES.reduce((a, e) => a + Number(e.amount), 0);
+  const transfers = computeSettlements(balances);
+
+  const byMember = potByMember();
+  const balRows = MEMBERS.map(m => {
+    const b = balances[m.user_id] || 0;
+    const color = b > 0.5 ? 'var(--green)' : (b < -0.5 ? 'var(--red)' : 'var(--faint)');
+    const label = b > 0.5 ? 'ได้คืน' : (b < -0.5 ? 'ต้องจ่าย' : 'เท่ากันพอดี');
+    return `<div style="display:flex;align-items:center;gap:10px;padding:9px 0;">
+      ${avatarHtml(m.profile, 30)}
+      <div style="flex:1;font-size:13.5px;color:var(--ink);">${escapeHtml(m.profile ? m.profile.display_name : '')}${m.user_id === ME.id ? ' (คุณ)' : ''}</div>
+      <div style="text-align:right;">
+        <div style="font-size:14px;font-weight:600;color:${color};">${money(Math.abs(b), TRIP.currency)}</div>
+        <div style="font-size:10.5px;color:var(--faint);">${label}${byMember[m.user_id] ? ' · ลงกองกลาง ' + money(byMember[m.user_id], TRIP.currency) : ''}</div>
+      </div>
+    </div>`;
+  }).join('');
+
+  const transferRows = transfers.length ? transfers.map((tr, i) => `
+    <div class="card card-static">
+      <div style="display:flex;align-items:center;gap:10px;">
+        ${avatarHtml(P(tr.from), 30)}
+        <div style="font-size:13px;color:var(--ink);flex:1;">${escapeHtml(P(tr.from).display_name)} → ${escapeHtml(P(tr.to).display_name)}</div>
+        <div style="font-size:14.5px;font-weight:600;color:var(--ink);">${money(tr.amount, TRIP.currency)}</div>
+      </div>
+      <div data-payee="${i}" style="margin-top:10px;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:13px;background:var(--fill);cursor:pointer;">
+        <div class="row-icon" style="width:32px;height:32px;border-radius:11px;font-size:13px;">${payMethodOf(P(tr.to)) ? PAY_METHODS[payMethodOf(P(tr.to))].icon : '?'}</div>
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:12.5px;font-weight:600;color:var(--ink);">${escapeHtml(P(tr.to).nickname || P(tr.to).display_name)} ${payMethodSummary(P(tr.to))}</div>
+          <div style="margin-top:2px;font-size:11px;color:var(--faint);">แตะเพื่อดูเลข / QR แล้วคัดลอกไปโอน</div>
+        </div>
+        <div style="color:var(--faint);font-size:15px;">›</div>
+      </div>
+      ${tr.from === ME.id ? `<button class="btn btn-primary" data-confirm="${i}" style="height:38px;margin-top:10px;font-size:13px;">ยืนยันว่าโอนแล้ว</button>` : `<div style="margin-top:8px;font-size:11.5px;color:var(--faint);">รอ ${escapeHtml(P(tr.from).nickname || P(tr.from).display_name)} โอน</div>`}
+    </div>`).join('') : '<div class="empty">ยอดลงตัวแล้ว ไม่มีใครติดใคร 🎉</div>';
+
+  window.__transfers = transfers;
+
+  // The owner's close / reopen control lives in the top action strip and in the
+  // ··· menu, never at the end of this list where a long trip buries it.
+  const closeBtn = '';
+
+  return `
+    <div class="card card-static" style="background:var(--hero);color:var(--hero-ink);">
+      <div style="font-size:11.5px;color:var(--faint);">ยอดรวมค่าใช้จ่ายทั้งทริป</div>
+      <div style="margin-top:6px;font-size:30px;font-weight:600;letter-spacing:-.02em;">${money(total, TRIP.currency)}</div>
+    </div>
+    ${CONTRIBS.length ? `
+    <div class="card" data-goto-pot="1" style="display:flex;align-items:center;gap:12px;cursor:pointer;">
+      <div class="row-icon" style="width:38px;height:38px;">ฅ</div>
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:14px;font-weight:600;color:var(--ink);">เงินกองกลางคงเหลือ ${money(potLeft(), TRIP.currency)}</div>
+        <div style="margin-top:2px;font-size:11.5px;color:var(--faint);">เก็บมา ${money(potIn(), TRIP.currency)} · ใช้ไป ${money(potOut(), TRIP.currency)}</div>
+      </div>
+      <div style="color:var(--faint);font-size:15px;">›</div>
+    </div>` : ''}
+    <div class="section-label">ยอดสุทธิแต่ละคน</div>
+    <div class="card card-static">${balRows}</div>
+    <div class="section-label">ใครโอนให้ใคร</div>
+    ${transferRows}
+    ${closeBtn}
+  `;
+}
+
+function bindTabEvents() {
+  const copy = document.getElementById('btnCopyLink');
+  if (copy) copy.addEventListener('click', () => {
+    const link = location.origin + location.pathname.replace('trip.html', 'join.html') + '?code=' + TRIP.invite_code;
+    navigator.clipboard.writeText(link).then(() => toast('คัดลอกลิงก์แล้ว'));
+  });
+  document.querySelectorAll('[data-req]').forEach(el => el.addEventListener('click', async () => {
+    el.disabled = true;
+    const { error } = await sb.rpc('decide_join_request', { p_trip: tripId, p_user: el.dataset.req, p_approve: el.dataset.ok === '1' });
+    if (error) toast('ทำรายการไม่สำเร็จ: ' + error.message);
+    await fetchAll(); render();
+  }));
+  const inviteBtn = document.getElementById('btnInviteEmail');
+  if (inviteBtn) inviteBtn.addEventListener('click', async () => {
+    const inp = document.getElementById('inviteEmail');
+    const v = inp.value.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { toast('ใส่อีเมลให้ถูกรูปแบบก่อนนะ'); return; }
+    const { error } = await sb.from('trip_invites').insert({ trip_id: tripId, email: v });
+    if (error) { toast('เพิ่มไม่สำเร็จ: ' + error.message); return; }
+    inp.value = '';
+    toast('เพิ่มคำเชิญแล้ว');
+    await fetchAll(); render();
+  });
+  document.querySelectorAll('[data-payee]').forEach(el => el.addEventListener('click', () => {
+    const tr = window.__transfers[+el.dataset.payee];
+    openPayeeSheet(P(tr.to), tr.amount, TRIP.currency);
+  }));
+  document.querySelectorAll('[data-confirm]').forEach(btn => btn.addEventListener('click', async () => {
+    const tr = window.__transfers[+btn.dataset.confirm];
+    btn.disabled = true; btn.textContent = 'กำลังบันทึก...';
+    const { error } = await sb.from('settlements').insert({ trip_id: tripId, from_user: tr.from, to_user: tr.to, amount: tr.amount, confirmed: true });
+    if (error) { toast('บันทึกไม่สำเร็จ: ' + error.message); btn.disabled = false; return; }
+    toast('บันทึกการโอนแล้ว');
+    await fetchAll(); render();
+  }));
+  document.querySelectorAll('[data-travel]').forEach(el => el.addEventListener('click', () => toggleTraveler(el.dataset.travel)));
+  document.querySelectorAll('[data-remove]').forEach(el => el.addEventListener('click', () => removeMember(el.dataset.remove)));
+  const ho = document.getElementById('btnHandover');
+  if (ho) ho.addEventListener('click', openTransferModal);
+  const fixBtn = document.getElementById('btnFixSplits');
+  if (fixBtn) fixBtn.addEventListener('click', () => { fixBtn.disabled = true; fixBtn.textContent = 'กำลังคำนวณ...'; fixStaleSplits(); });
+  document.querySelectorAll('[data-contrib]').forEach(el => el.addEventListener('click', () => {
+    const c = CONTRIBS.find(x => x.id === el.dataset.contrib);
+    if (!c) return;
+    if (canEditContrib(c)) openContribModal(c);
+    else toast('แก้ได้เฉพาะคนที่ลงเงิน คนที่บันทึก หรือเจ้าของทริป');
+  }));
+  document.querySelectorAll('[data-expense]').forEach(el => el.addEventListener('click', () => {
+    const e = EXPENSES.find(x => x.id === el.dataset.expense);
+    if (e) openExpenseSheet(e);
+  }));
+  const gotoPot = document.querySelector('[data-goto-pot]');
+  if (gotoPot) gotoPot.addEventListener('click', () => { TAB = 'pot'; render(); });
+}
+
+/* ---------- Trip status ---------- */
+async function setTripStatus(status) {
+  const { error } = await sb.from('trips').update({ status }).eq('id', tripId);
+  if (error) { toast((status === 'closed' ? 'ปิด' : 'เปิด') + 'ทริปไม่สำเร็จ: ' + error.message); return; }
+  toast(status === 'closed' ? 'ปิดทริปแล้ว · เพิ่มค่าใช้จ่ายไม่ได้อีก' : 'เปิดทริปอีกครั้งแล้ว');
+  await fetchAll(); render();
+}
+
+function closeTrip() {
+  if (!confirm('ปิดทริปนี้? หลังปิดแล้วจะเพิ่มหรือแก้ค่าใช้จ่ายไม่ได้')) return;
+  setTripStatus('closed');
+}
+
+function reopenTrip() { setTripStatus('open'); }
+
+/* ---------- Trip menu (···) ---------- */
+function openTripMenu() {
+  const isOwner = TRIP.owner_id === ME.id;
+  const root = document.getElementById('modalRoot');
+  const statusRow = !isOwner ? '' : (TRIP.status === 'open'
+    ? '<button class="btn btn-danger" id="tmClose" style="margin-top:8px;border-radius:24px;">ปิดทริปนี้</button>'
+    : '<button class="btn btn-primary" id="tmReopen" style="margin-top:8px;border-radius:24px;">เปิดทริปอีกครั้ง</button>');
+
+  root.innerHTML = `
+    <div class="modal-bg" id="tmBg">
+      <div class="modal-sheet" onclick="event.stopPropagation()">
+        <h3>จัดการทริป</h3>
+        <div style="font-size:12.5px;line-height:1.6;color:var(--muted);">${escapeHtml(TRIP.name)} · ${TRIP.status === 'open' ? 'เปิดอยู่' : 'ปิดแล้ว'}</div>
+        <button class="btn btn-outline" id="tmMembers" style="margin-top:14px;border-radius:24px;">ผู้ร่วมทริปและคำเชิญ</button>
+        ${statusRow}
+        ${isOwner ? '<div style="margin-top:10px;font-size:11.5px;line-height:1.55;color:var(--faint);">' + (TRIP.status === 'open' ? 'ปิดทริปแล้วจะไม่มีใครเพิ่มหรือแก้ค่าใช้จ่ายได้ ยอดสรุปจะถูกล็อกไว้' : 'เปิดใหม่แล้วสมาชิกบันทึกค่าใช้จ่ายต่อได้') + '</div>' : '<div style="margin-top:10px;font-size:11.5px;color:var(--faint);">เฉพาะเจ้าของทริปเท่านั้นที่ปิดหรือเปิดทริปได้</div>'}
+        ${isOwner
+          ? '<button class="btn btn-outline" id="tmTransfer" style="margin-top:14px;border-radius:24px;">ไปไม่ได้แล้ว · โอนทริปให้เพื่อน</button>'
+            + '<button class="btn btn-danger" id="tmDelete" style="margin-top:8px;border-radius:24px;">ลบทริปนี้ถาวร</button>'
+          : '<button class="btn btn-danger" id="tmLeave" style="margin-top:14px;border-radius:24px;">ออกจากทริป</button>'}
+        <button class="btn btn-outline" id="tmCancel" style="margin-top:8px;border-radius:24px;">ปิดหน้าต่าง</button>
+      </div>
+    </div>`;
+
+  const close = () => { root.innerHTML = ''; };
+  document.getElementById('tmBg').addEventListener('click', close);
+  document.getElementById('tmCancel').addEventListener('click', close);
+  document.getElementById('tmMembers').addEventListener('click', () => { close(); TAB = 'members'; render(); });
+  const tmTr = document.getElementById('tmTransfer');
+  if (tmTr) tmTr.addEventListener('click', () => { close(); openTransferModal(); });
+  const tmDel = document.getElementById('tmDelete');
+  if (tmDel) tmDel.addEventListener('click', () => { close(); deleteTrip(); });
+  const tmLeave = document.getElementById('tmLeave');
+  if (tmLeave) tmLeave.addEventListener('click', () => { close(); removeMember(ME.id); });
+  const c = document.getElementById('tmClose');
+  if (c) c.addEventListener('click', () => { close(); closeTrip(); });
+  const r = document.getElementById('tmReopen');
+  if (r) r.addEventListener('click', () => { close(); reopenTrip(); });
+}
+
+/* ---------- Expense detail / edit / delete ---------- */
+// The creator of a row and the trip owner may change it, while the trip is open.
+function canEdit(e) {
+  return TRIP.status === 'open' && (e.created_by === ME.id || e.payer_id === ME.id || TRIP.owner_id === ME.id);
+}
+
+function openExpenseSheet(e) {
+  const root = document.getElementById('modalRoot');
+  const catName = (CATS.find(c => c.id === e.category) || { name: 'อื่นๆ' }).name;
+  const rows = SHARES.filter(s => s.expense_id === e.id).map(s => `
+    <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border);">
+      ${avatarHtml(P(s.user_id), 28)}
+      <div style="flex:1;font-size:13px;color:var(--ink);">${escapeHtml(P(s.user_id).nickname || P(s.user_id).display_name)}${s.user_id === ME.id ? ' (คุณ)' : ''}</div>
+      <div style="font-size:13px;font-weight:600;color:var(--ink);">${money(s.amount, TRIP.currency)}</div>
+    </div>`).join('');
+
+  const actions = canEdit(e)
+    ? '<button class="btn btn-primary" id="exEdit" style="margin-top:16px;border-radius:24px;">แก้ไขรายการ</button>'
+      + '<button class="btn btn-danger" id="exDelete" style="margin-top:8px;border-radius:24px;">ลบรายการนี้</button>'
+    : '<div style="margin-top:16px;font-size:11.5px;line-height:1.55;color:var(--faint);">' + (TRIP.status === 'open' ? 'แก้ได้เฉพาะคนที่บันทึกรายการนี้ คนจ่าย หรือเจ้าของทริป' : 'ทริปปิดแล้ว แก้ไขรายการไม่ได้') + '</div>';
+
+  root.innerHTML = `
+    <div class="modal-bg" id="exBg">
+      <div class="modal-sheet" onclick="event.stopPropagation()">
+        <h3>${escapeHtml(e.title)}</h3>
+        <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px;">
+          <div style="font-size:12.5px;color:var(--muted);">${e.paid_from_pot ? 'จ่ายจากกองกลาง' : escapeHtml(e.payer ? e.payer.display_name : '') + ' จ่าย'} · ${catName}</div>
+          <div style="font-size:24px;font-weight:600;color:var(--ink);white-space:nowrap;">${money(e.amount, TRIP.currency)}</div>
+        </div>
+        <div class="section-label" style="margin-top:14px;">ส่วนแบ่งของแต่ละคน</div>
+        ${rows || '<div class="empty">ไม่มีข้อมูลส่วนแบ่ง</div>'}
+        ${actions}
+        <button class="btn btn-outline" id="exCancel" style="margin-top:8px;border-radius:24px;">ปิด</button>
+      </div>
+    </div>`;
+
+  const close = () => { root.innerHTML = ''; };
+  document.getElementById('exBg').addEventListener('click', close);
+  document.getElementById('exCancel').addEventListener('click', close);
+  const ed = document.getElementById('exEdit');
+  if (ed) ed.addEventListener('click', () => { close(); openExpenseModal(e); });
+  const del = document.getElementById('exDelete');
+  if (del) del.addEventListener('click', async () => {
+    if (!confirm('ลบ “' + e.title + '” ออกจากทริป? ยอดสรุปจะคำนวณใหม่ทันที')) return;
+    del.disabled = true; del.textContent = 'กำลังลบ...';
+    await sb.from('expense_shares').delete().eq('expense_id', e.id);
+    const { error } = await sb.from('expenses').delete().eq('id', e.id);
+    if (error) { toast('ลบไม่สำเร็จ: ' + error.message); del.disabled = false; del.textContent = 'ลบรายการนี้'; return; }
+    toast('ลบรายการแล้ว');
+    close();
+    await fetchAll(); render();
+  });
+}
+
+function renderPot() {
+  const inTotal = potIn(), outTotal = potOut(), left = potLeft();
+  const byMember = potByMember();
+  const spent = EXPENSES.filter(e => e.paid_from_pot);
+  const pct = inTotal > 0 ? Math.max(0, Math.min(100, (left / inTotal) * 100)) : 0;
+
+  const memberRows = MEMBERS.map(m => {
+    const amt = byMember[m.user_id] || 0;
+    const share = inTotal > 0 ? Math.round((amt / inTotal) * 100) : 0;
+    return `<div style="display:flex;align-items:center;gap:10px;padding:9px 0;">
+      ${avatarHtml(m.profile, 30)}
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:13.5px;color:var(--ink);">${escapeHtml(m.profile ? m.profile.display_name : "")}${m.user_id === ME.id ? " (คุณ)" : ""}</div>
+        <div style="font-size:10.5px;color:var(--faint);">${amt > 0 ? share + "% ของกองกลาง" : "ยังไม่ได้ลงเงิน"}</div>
+      </div>
+      <div style="font-size:14px;font-weight:600;color:${amt > 0 ? "var(--ink)" : "var(--disabled)"};">${money(amt, TRIP.currency)}</div>
+    </div>`;
+  }).join("");
+
+  const logRows = CONTRIBS.length ? CONTRIBS.map(c => `
+    <div class="card" data-contrib="${c.id}" style="display:flex;align-items:center;gap:12px;cursor:pointer;">
+      ${avatarHtml(P(c.user_id), 34)}
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:14px;font-weight:600;color:var(--ink);">${escapeHtml(P(c.user_id).nickname || P(c.user_id).display_name)}</div>
+        <div style="font-size:11.5px;color:var(--faint);">${c.note ? escapeHtml(c.note) : "ลงเงินเข้ากองกลาง"}</div>
+      </div>
+      <div style="text-align:right;flex-shrink:0;">
+        <div style="font-size:15px;font-weight:600;color:var(--green-text);">+${money(c.amount, TRIP.currency)}</div>
+        <div style="margin-top:2px;font-size:10.5px;color:var(--faint);">${canEditContrib(c) ? "แตะเพื่อแก้ไข / ลบ" : "แตะเพื่อดู"}</div>
+      </div>
+    </div>`).join("") : '<div class="empty">ยังไม่มีใครลงเงินกองกลาง<br>' + (TRIP.status === "open" ? 'กดปุ่ม “+ เก็บเงินเข้ากองกลาง” ด้านบน' : "") + '</div>';
+
+  const spentRows = spent.length ? spent.map(e => `
+    <div class="card" data-expense="${e.id}" style="display:flex;align-items:center;gap:12px;cursor:pointer;">
+      <div class="row-icon" style="width:34px;height:34px;border-radius:11px;">ฅ</div>
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:14px;font-weight:600;color:var(--ink);">${escapeHtml(e.title)}</div>
+        <div style="font-size:11.5px;color:var(--faint);">จ่ายจากกองกลาง · ${(CATS.find(c => c.id === e.category) || { name: "อื่นๆ" }).name}</div>
+      </div>
+      <div style="font-size:15px;font-weight:600;color:var(--red);">−${money(e.amount, TRIP.currency)}</div>
+    </div>`).join("") : '<div class="empty">ยังไม่มีรายการที่จ่ายจากกองกลาง</div>';
+
+  return `
+    <div class="card card-static" style="background:var(--hero);color:var(--hero-ink);">
+      <div style="font-size:11.5px;color:var(--faint);">เงินกองกลางคงเหลือ</div>
+      <div style="margin-top:6px;font-size:30px;font-weight:600;letter-spacing:-.02em;">${money(left, TRIP.currency)}</div>
+      <div style="margin-top:12px;height:6px;border-radius:3px;background:rgba(255,255,255,.14);overflow:hidden;">
+        <div style="height:100%;width:${pct}%;background:var(--green-text);"></div>
+      </div>
+      <div style="margin-top:10px;display:flex;justify-content:space-between;font-size:11.5px;color:var(--faint);">
+        <div>เก็บมา ${money(inTotal, TRIP.currency)}</div>
+        <div>ใช้ไป ${money(outTotal, TRIP.currency)}</div>
+      </div>
+      ${left < 0 ? '<div style="margin-top:10px;font-size:11.5px;color:#F0A08A;">ใช้เกินกองกลางอยู่ ${money(-left, TRIP.currency)} — เก็บเงินเพิ่มหรือย้ายรายการไปให้คนจ่ายเอง</div>' : ""}
+    </div>
+    <div class="section-label">เก็บจากใครมาเท่าไร</div>
+    <div class="card card-static">${memberRows}</div>
+    <div class="section-label">รายการลงเงิน (${CONTRIBS.length})</div>
+    ${logRows}
+    <div class="section-label">จ่ายจากกองกลาง (${spent.length})</div>
+    ${spentRows}
+  `;
+}
+
+function canEditContrib(c) {
+  return TRIP.status === "open" && (c.created_by === ME.id || c.user_id === ME.id || TRIP.owner_id === ME.id);
+}
+
+/* ---------- Contribution add / edit / delete ---------- */
+// Collecting for the pot is normally "everyone chips in the same amount", so the
+// sheet takes a per-person amount plus a tick list, and writes one row each.
+function openContribModal(existing) {
+  const editing = !!existing;
+  const state = editing
+    ? { per: String(existing.amount), who: [existing.user_id], note: existing.note || '' }
+    : { per: '', who: travelers().map(m => m.user_id), note: '' };
+  const root = document.getElementById('modalRoot');
+
+  function people() { return editing ? payerOptions().filter(m => m.user_id === existing.user_id) : payerOptions(); }
+  function total() { return (Number(state.per) || 0) * state.who.length; }
+
+  function renderModal() {
+    const rows = people().map(m => {
+      const on = state.who.includes(m.user_id);
+      return `
+      <div class="mrow" data-who="${m.user_id}" style="display:flex;align-items:center;gap:11px;padding:10px 0;border-top:1px solid var(--border);cursor:pointer;">
+        <div style="width:22px;height:22px;flex-shrink:0;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff;background:${on ? 'var(--green)' : 'transparent'};border:1.5px solid ${on ? 'var(--green)' : 'var(--border-strong)'};">${on ? '✓' : ''}</div>
+        ${avatarHtml(m.profile, 30)}
+        <div style="flex:1;min-width:0;font-size:14px;color:${on ? 'var(--ink)' : 'var(--faint)'};">${escapeHtml(m.user_id === ME.id ? 'คุณ' : (m.profile ? m.profile.display_name : ''))}</div>
+        <div data-per style="font-size:13.5px;font-weight:600;color:${on ? 'var(--ink)' : 'var(--disabled)'};">${on && Number(state.per) > 0 ? money(Number(state.per), TRIP.currency) : '—'}</div>
+      </div>`;
+    }).join('');
+
+    root.innerHTML = `
+    <div class="modal-bg" id="cbBg">
+      <div class="modal-sheet" onclick="event.stopPropagation()">
+        <h3>${editing ? 'แก้ไขเงินกองกลาง' : 'เก็บเงินเข้ากองกลาง'}</h3>
+        <div style="font-size:12.5px;line-height:1.6;color:var(--muted);">${editing ? 'แก้ยอดที่คนนี้ลงกองกลาง' : 'ใส่ยอดต่อคน แล้วติ๊กว่าเก็บจากใครบ้าง — ระบบบันทึกแยกเป็นรายคนให้'}</div>
+
+        <div class="field">
+          <label>${editing ? 'จำนวนเงิน' : 'คนละเท่าไร'} (${TRIP.currency})</label>
+          <input id="cbPer" type="number" inputmode="decimal" placeholder="0" value="${escapeAttr(state.per)}">
+        </div>
+
+        <div class="field">
+          <label style="display:flex;align-items:center;justify-content:space-between;">
+            <span>${editing ? 'ผู้ลงเงิน' : 'เก็บจากใครบ้าง'}</span>
+            ${editing ? '' : `<span id="cbAll" style="font-size:12px;font-weight:600;color:var(--green-text);cursor:pointer;">${state.who.length === people().length ? 'ไม่เลือกทั้งหมด' : 'เลือกทั้งหมด'}</span>`}
+          </label>
+          <div>${rows}</div>
+        </div>
+
+        <div style="display:flex;align-items:baseline;justify-content:space-between;padding:12px 14px;border-radius:14px;background:var(--fill);">
+          <div id="cbCount" style="font-size:12.5px;color:var(--muted);">รวมเก็บครั้งนี้ · ${state.who.length} คน</div>
+          <div id="cbTotal" style="font-size:18px;font-weight:600;color:var(--ink);">${money(total(), TRIP.currency)}</div>
+        </div>
+
+        <div class="field"><label>หมายเหตุ (ไม่ใส่ก็ได้)</label><input id="cbNote" type="text" placeholder="เช่น เก็บรอบแรกก่อนออกเดินทาง" value="${escapeAttr(state.note)}"></div>
+
+        <button class="btn btn-primary" id="cbSave" style="margin-top:14px;border-radius:24px;">${editing ? 'บันทึกการแก้ไข' : 'บันทึกเงินกองกลาง'}</button>
+        ${editing && canEditContrib(existing) ? '<button class="btn btn-danger" id="cbDelete" style="margin-top:8px;border-radius:24px;">ลบรายการนี้</button>' : ''}
+        <button class="btn btn-outline" id="cbCancel" style="margin-top:8px;border-radius:24px;">ยกเลิก</button>
+      </div>
+    </div>`;
+
+    document.getElementById('cbBg').addEventListener('click', close);
+    document.getElementById('cbCancel').addEventListener('click', close);
+    // Never re-render on keystroke: it destroys the <input> and drops focus,
+    // which reads as lag. Patch the derived numbers in place instead.
+    document.getElementById('cbPer').addEventListener('input', e => { state.per = e.target.value; refreshTotals(); });
+    document.getElementById('cbNote').addEventListener('input', e => state.note = e.target.value);
+    document.getElementById('cbSave').addEventListener('click', save);
+    const all = document.getElementById('cbAll');
+    if (all) all.addEventListener('click', () => {
+      state.who = state.who.length === people().length ? [] : people().map(m => m.user_id);
+      renderModal();
+    });
+    root.querySelectorAll('[data-who]').forEach(el => el.addEventListener('click', () => {
+      if (editing) return;
+      const id = el.dataset.who;
+      state.who = state.who.includes(id) ? state.who.filter(x => x !== id) : state.who.concat([id]);
+      renderModal();
+      refreshTotals();
+    }));
+    const del = document.getElementById('cbDelete');
+    if (del) del.addEventListener('click', remove);
+  }
+
+  // Updates only the text that depends on per-head amount / tick list.
+  function refreshTotals() {
+    const per = Number(state.per) || 0;
+    const el = document.getElementById('cbTotal');
+    if (el) el.textContent = money(per * state.who.length, TRIP.currency);
+    const cnt = document.getElementById('cbCount');
+    if (cnt) cnt.textContent = 'รวมเก็บครั้งนี้ · ' + state.who.length + ' คน';
+    root.querySelectorAll('[data-who]').forEach(row => {
+      const on = state.who.includes(row.dataset.who);
+      const amt = row.querySelector('[data-per]');
+      if (amt) {
+        amt.textContent = on && per > 0 ? money(per, TRIP.currency) : '—';
+        amt.style.color = on ? 'var(--ink)' : 'var(--disabled)';
+      }
+    });
+  }
+
+  function close() { root.innerHTML = ''; }
+
+  async function save() {
+    const per = Number(state.per);
+    if (!per || per <= 0) { toast('ใส่จำนวนเงินให้ถูกต้อง'); return; }
+    if (!state.who.length) { toast('ติ๊กอย่างน้อย 1 คน'); return; }
+
+    const btn = document.getElementById('cbSave');
+    const label = editing ? 'บันทึกการแก้ไข' : 'บันทึกเงินกองกลาง';
+    btn.disabled = true; btn.textContent = 'กำลังบันทึก...';
+
+    const note = state.note.trim() || null;
+    const { error } = editing
+      ? await sb.from('trip_contributions').update({ amount: per, note }).eq('id', existing.id)
+      : await sb.from('trip_contributions').insert(state.who.map(uid => ({
+          trip_id: tripId, user_id: uid, amount: per, note, created_by: ME.id,
+        })));
+
+    if (error) { toast('บันทึกไม่สำเร็จ: ' + error.message); btn.disabled = false; btn.textContent = label; return; }
+
+    toast(editing ? 'แก้ไขแล้ว' : 'เก็บเข้ากองกลางแล้ว · ' + state.who.length + ' คน รวม ' + money(per * state.who.length, TRIP.currency));
+    close();
+    await fetchAll(); render();
+  }
+
+  async function remove() {
+    if (!confirm('ลบรายการลงเงินนี้? ยอดกองกลางจะคำนวณใหม่')) return;
+    const { error } = await sb.from('trip_contributions').delete().eq('id', existing.id);
+    if (error) { toast('ลบไม่สำเร็จ: ' + error.message); return; }
+    toast('ลบรายการลงเงินแล้ว');
+    close();
+    await fetchAll(); render();
+  }
+
+  renderModal();
+}
+
+/* ---------- Batch: several expenses in one go ---------- */
+// Receipts arrive in bunches, so this sheet takes N rows (title / amount /
+// payer) that all share one split, and writes them in a single round trip.
+function openBatchModal() {
+  const everyone = travelers().map(m => m.user_id);
+  const state = {
+    rows: [blankRow(), blankRow(), blankRow()],
+    category: 'other',
+    involved: everyone.slice(),
+  };
+  const root = document.getElementById('modalRoot');
+
+  function blankRow() { return { title: '', amount: '', payer: travelerPayerDefault() }; }
+  function filled() { return state.rows.filter(r => r.title.trim() && Number(r.amount) > 0); }
+  function total() { return filled().reduce((a, r) => a + Number(r.amount), 0); }
+
+  // Keystrokes only touch the summary line — never re-render, or focus is lost.
+  function refreshTotals() {
+    const n = filled().length;
+    const cnt = document.getElementById('bmCount');
+    const sum = document.getElementById('bmTotal');
+    if (cnt) cnt.textContent = n ? 'พร้อมบันทึก ' + n + ' รายการ' : 'ยังไม่มีรายการที่กรอกครบ';
+    if (sum) sum.textContent = money(total(), TRIP.currency);
+    const save = document.getElementById('bmSave');
+    if (save) save.textContent = n ? 'บันทึก ' + n + ' รายการ' : 'บันทึกรายการ';
+  }
+
+  function renderModal() {
+    const perHead = state.involved.length || 1;
+    const rowHtml = state.rows.map((r, i) => `
+      <div style="display:flex;gap:7px;align-items:center;padding:7px 0;border-top:1px solid var(--border);">
+        <div style="flex:0 0 18px;font-size:11.5px;color:var(--faint);text-align:center;">${i + 1}</div>
+        <input data-bt="${i}" type="text" placeholder="ชื่อรายการ" value="${escapeAttr(r.title)}" style="flex:1;min-width:0;height:38px;border-radius:10px;border:1px solid var(--border-strong);background:var(--input);color:var(--ink);padding:0 10px;font-size:13.5px;">
+        <input data-ba="${i}" type="number" inputmode="decimal" placeholder="0" value="${escapeAttr(r.amount)}" style="flex:0 0 84px;height:38px;border-radius:10px;border:1px solid var(--border-strong);background:var(--input);color:var(--ink);padding:0 9px;font-size:13.5px;text-align:right;">
+        <select data-bp="${i}" style="flex:0 0 96px;height:38px;border-radius:10px;border:1px solid var(--border-strong);background:var(--input);color:var(--ink);padding:0 6px;font-size:12.5px;">
+          ${payerOptions().map(m => `<option value="${m.user_id}" ${m.user_id === r.payer ? 'selected' : ''}>${escapeHtml(m.user_id === ME.id ? 'คุณ' : (m.profile ? m.profile.display_name : ''))}</option>`).join('')}
+          <option value="${POT}" ${r.payer === POT ? 'selected' : ''}>กองกลาง</option>
+        </select>
+        <div data-brm="${i}" style="flex:0 0 26px;height:38px;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:16px;cursor:pointer;">×</div>
+      </div>`).join('');
+
+    const whoHtml = payerOptions().map(m => {
+      const on = state.involved.includes(m.user_id);
+      return `<div class="mrow" data-bw="${m.user_id}" style="display:inline-flex;align-items:center;gap:7px;padding:7px 11px;margin:0 6px 6px 0;border-radius:11px;cursor:pointer;background:${on ? 'var(--green-tint)' : 'var(--input)'};border:1px solid ${on ? 'rgba(31,111,92,.45)' : 'var(--border-strong)'};">
+        <span style="font-size:12px;font-weight:600;color:${on ? 'var(--green-text)' : 'var(--faint)'};">${on ? '✓' : ''}</span>
+        <span style="font-size:13px;color:${on ? 'var(--green-text)' : 'var(--muted)'};">${escapeHtml(m.user_id === ME.id ? 'คุณ' : (m.profile ? m.profile.display_name : ''))}</span>
+      </div>`;
+    }).join('');
+
+    root.innerHTML = `
+    <div class="modal-bg" id="bmBg">
+      <div class="modal-sheet" onclick="event.stopPropagation()">
+        <h3>เพิ่มหลายรายการ</h3>
+        <div style="font-size:12.5px;line-height:1.6;color:var(--muted);">กรอกได้หลายบรรทัดพร้อมกัน ทุกรายการจะหารเท่ากันกับคนที่เลือกไว้ด้านล่าง</div>
+
+        <div class="field" style="margin-top:14px;">
+          <label>รายการ</label>
+          <div>${rowHtml}</div>
+          <div id="bmAdd" style="margin-top:10px;padding:10px;border-radius:12px;border:1px dashed var(--border-strong);text-align:center;font-size:13px;font-weight:600;color:var(--green-text);cursor:pointer;">+ เพิ่มอีกบรรทัด</div>
+        </div>
+
+        <div class="field">
+          <label>หมวดหมู่ (ใช้กับทุกรายการ)</label>
+          <select id="bmCat">${CATS.map(c => `<option value="${c.id}" ${c.id === state.category ? 'selected' : ''}>${c.name}</option>`).join('')}</select>
+        </div>
+
+        <div class="field">
+          <label style="display:flex;align-items:center;justify-content:space-between;">
+            <span>หารกับใคร (${state.involved.length} คน)</span>
+            <span id="bmAll" style="font-size:12px;font-weight:600;color:var(--green-text);cursor:pointer;">${state.involved.length === payerOptions().length ? 'ไม่เลือกทั้งหมด' : 'เลือกทั้งหมด'}</span>
+          </label>
+          <div>${whoHtml}</div>
+        </div>
+
+        <div style="display:flex;align-items:baseline;justify-content:space-between;padding:12px 14px;border-radius:14px;background:var(--fill);">
+          <div id="bmCount" style="font-size:12.5px;color:var(--muted);">${filled().length ? 'พร้อมบันทึก ' + filled().length + ' รายการ' : 'ยังไม่มีรายการที่กรอกครบ'}</div>
+          <div id="bmTotal" style="font-size:18px;font-weight:600;color:var(--ink);">${money(total(), TRIP.currency)}</div>
+        </div>
+
+        <button class="btn btn-primary" id="bmSave" style="margin-top:14px;border-radius:24px;">${filled().length ? 'บันทึก ' + filled().length + ' รายการ' : 'บันทึกรายการ'}</button>
+        <button class="btn btn-outline" id="bmCancel" style="margin-top:8px;border-radius:24px;">ยกเลิก</button>
+      </div>
+    </div>`;
+
+    document.getElementById('bmBg').addEventListener('click', close);
+    document.getElementById('bmCancel').addEventListener('click', close);
+    document.getElementById('bmSave').addEventListener('click', save);
+    document.getElementById('bmCat').addEventListener('change', e => state.category = e.target.value);
+    document.getElementById('bmAdd').addEventListener('click', () => { state.rows.push(blankRow()); renderModal(); });
+    document.getElementById('bmAll').addEventListener('click', () => {
+      state.involved = state.involved.length === payerOptions().length ? [] : payerOptions().map(m => m.user_id);
+      renderModal();
+    });
+    root.querySelectorAll('[data-bw]').forEach(el => el.addEventListener('click', () => {
+      const id = el.dataset.bw;
+      state.involved = state.involved.includes(id) ? state.involved.filter(x => x !== id) : state.involved.concat([id]);
+      renderModal();
+    }));
+    root.querySelectorAll('[data-bt]').forEach(inp => inp.addEventListener('input', e => { state.rows[+e.target.dataset.bt].title = e.target.value; refreshTotals(); }));
+    root.querySelectorAll('[data-ba]').forEach(inp => inp.addEventListener('input', e => { state.rows[+e.target.dataset.ba].amount = e.target.value; refreshTotals(); }));
+    root.querySelectorAll('[data-bp]').forEach(sel => sel.addEventListener('change', e => { state.rows[+e.target.dataset.bp].payer = e.target.value; }));
+    root.querySelectorAll('[data-brm]').forEach(el => el.addEventListener('click', () => {
+      const i = +el.dataset.brm;
+      state.rows.splice(i, 1);
+      if (!state.rows.length) state.rows.push(blankRow());
+      renderModal();
+    }));
+  }
+
+  function close() { root.innerHTML = ''; }
+
+  async function save() {
+    const rows = filled();
+    if (!rows.length) { toast('กรอกชื่อรายการและจำนวนเงินอย่างน้อย 1 บรรทัด'); return; }
+    if (!state.involved.length) { toast('เลือกคนที่ร่วมหารอย่างน้อย 1 คน'); return; }
+
+    const btn = document.getElementById('bmSave');
+    btn.disabled = true; btn.textContent = 'กำลังบันทึก...';
+
+    const payload = rows.map(r => {
+      const fromPot = r.payer === POT;
+      return {
+        trip_id: tripId, created_by: ME.id,
+        payer_id: fromPot ? null : r.payer, paid_from_pot: fromPot,
+        title: r.title.trim(), amount: Number(r.amount),
+        category: state.category, split_type: 'equal',
+      };
+    });
+
+    const { data: created, error } = await sb.from('expenses').insert(payload).select();
+    if (error) { toast('บันทึกไม่สำเร็จ: ' + error.message); btn.disabled = false; btn.textContent = 'บันทึก ' + rows.length + ' รายการ'; return; }
+
+    // Equal split, with the rounding remainder given to the first person so
+    // the shares always add back up to the expense exactly.
+    const shares = [];
+    created.forEach(e => {
+      const cents = Math.round(Number(e.amount) * 100);
+      const base = Math.floor(cents / state.involved.length);
+      let left = cents - base * state.involved.length;
+      state.involved.forEach((uid, idx) => {
+        const extra = idx < left ? 1 : 0;
+        shares.push({ expense_id: e.id, user_id: uid, amount: (base + extra) / 100 });
+      });
+    });
+
+    const { error: shareErr } = await sb.from('expense_shares').insert(shares);
+    if (shareErr) toast('บันทึกส่วนแบ่งไม่สำเร็จ: ' + shareErr.message);
+    else toast('เพิ่ม ' + created.length + ' รายการแล้ว · รวม ' + money(total(), TRIP.currency));
+
+    close();
+    await fetchAll(); render();
+  }
+
+  renderModal();
+}
+
+/* ---------- Add expense modal ---------- */
+// A brand-new trip may not have its members row yet, so always offer yourself:
+// leaving the payer unset would mean "nobody paid" instead of "me".
+function payerOptions() {
+  const list = MEMBERS.slice();
+  if (!list.some(m => m.user_id === ME.id)) {
+    list.unshift({ user_id: ME.id, profile: { id: ME.id, display_name: 'คุณ' } });
+  }
+  return list;
+}
+
+// People who actually went: the default for every split. Organisers who stayed
+// home (is_traveler = false) can still be ticked by hand, but never by default.
+// If you're not travelling, default the payer to the first person who is.
+function travelerPayerDefault() {
+  const me = MEMBERS.find(m => m.user_id === ME.id);
+  if (!me || me.is_traveler !== false) return ME.id;
+  const first = travelers()[0];
+  return first ? first.user_id : ME.id;
+}
+
+function travelers() {
+  return payerOptions().filter(m => m.is_traveler !== false);
+}
+
+// Pass an expense row to edit it; call with no argument to add a new one.
+function openExpenseModal(existing) {
+  const editing = !!existing;
+  const own = editing ? SHARES.filter(s => s.expense_id === existing.id) : [];
+  const state = editing
+    ? {
+        title: existing.title, amount: String(existing.amount), category: existing.category || 'other',
+        payer: existing.paid_from_pot ? POT : existing.payer_id, splitType: existing.split_type || 'equal',
+        involved: own.map(s => s.user_id),
+        exact: own.reduce((acc, s) => { acc[s.user_id] = String(s.amount); return acc; }, {}),
+      }
+    : { title: '', amount: '', category: 'other', payer: travelerPayerDefault(), splitType: 'equal', involved: travelers().map(m => m.user_id), exact: {} };
+  const root = document.getElementById('modalRoot');
+
+  // While editing, someone who has a share but has since left the trip must
+  // still show up so their amount is not silently dropped.
+  function splitCandidates() {
+    const list = payerOptions();
+    Object.keys(state.exact).concat(state.involved).forEach(id => {
+      if (!list.some(m => m.user_id === id)) list.push({ user_id: id, profile: P(id) });
+    });
+    return list;
+  }
+
+  // Called on every keystroke instead of renderModal(): rebuilding the sheet
+  // would destroy the focused <input> and feel like input lag.
+  function refreshSplitAmounts() {
+    const amount = Number(state.amount || 0);
+    const perHead = amount / (state.involved.length || 1);
+    root.querySelectorAll('[data-id]').forEach(row => {
+      const on = state.involved.includes(row.dataset.id);
+      const cell = row.querySelector('[data-perhead]');
+      if (cell) {
+        cell.textContent = on ? money(perHead, TRIP.currency) : '—';
+        cell.style.color = on ? 'var(--ink)' : 'var(--disabled)';
+      }
+    });
+    const remainEl = document.getElementById('mRemain');
+    if (remainEl) {
+      const exactSum = splitCandidates().reduce((a, m) => a + Number(state.exact[m.user_id] || 0), 0);
+      const remain = amount - exactSum;
+      const ok = Math.abs(remain) < 0.01;
+      remainEl.textContent = ok ? 'ครบพอดี' : (remain > 0 ? 'เหลืออีก ' + money(remain, TRIP.currency) : 'เกินมา ' + money(-remain, TRIP.currency));
+      remainEl.style.color = ok ? 'var(--green)' : 'var(--red)';
+    }
+    const potHint = document.getElementById('mPotHint');
+    if (potHint) {
+      const over = amount > potLeft();
+      potHint.textContent = over
+        ? 'ยอดนี้เกินเงินกองกลางที่เหลือ ' + money(potLeft(), TRIP.currency) + ' — บันทึกได้ แต่กองกลางจะติดลบ'
+        : 'ตัดจากเงินกองกลาง ไม่มีใครต้องควักจ่ายเพิ่ม';
+      potHint.style.color = over ? 'var(--red)' : 'var(--faint)';
+    }
+  }
+
+  function renderModal() {
+    const involvedCount = state.involved.length || 1;
+    const perHead = Number(state.amount || 0) / involvedCount;
+    const exactSum = splitCandidates().reduce((a, m) => a + Number(state.exact[m.user_id] || 0), 0);
+    const remain = Number(state.amount || 0) - exactSum;
+
+    root.innerHTML = `
+    <div class="modal-bg" id="modalBg">
+      <div class="modal-sheet" onclick="event.stopPropagation()">
+        <h3>${editing ? 'แก้ไขค่าใช้จ่าย' : 'เพิ่มค่าใช้จ่าย'}</h3>
+        <div class="field"><label>ชื่อรายการ</label><input id="mTitle" type="text" placeholder="เช่น ค่าอาหารเย็น" value="${escapeAttr(state.title)}"></div>
+        <div class="field"><label>จำนวนเงิน (${TRIP.currency})</label><input id="mAmount" type="number" inputmode="decimal" placeholder="0" value="${escapeAttr(state.amount)}"></div>
+        <div class="field">
+          <label>หมวดหมู่</label>
+          <select id="mCat">${CATS.map(c => `<option value="${c.id}" ${c.id === state.category ? 'selected' : ''}>${c.name}</option>`).join('')}</select>
+        </div>
+        <div class="field">
+          <label>ใครจ่าย</label>
+          <select id="mPayer">
+            ${payerOptions().map(m => `<option value="${m.user_id}" ${m.user_id === state.payer ? 'selected' : ''}>${escapeHtml(m.user_id === ME.id ? 'คุณ' : (m.profile ? m.profile.display_name : ''))}</option>`).join('')}
+            <option value="${POT}" ${state.payer === POT ? 'selected' : ''}>กองกลาง (คงเหลือ ${money(potLeft(), TRIP.currency)})</option>
+          </select>
+          ${state.payer === POT ? `<div id="mPotHint" style="margin-top:6px;font-size:11.5px;line-height:1.55;color:${Number(state.amount || 0) > potLeft() ? 'var(--red)' : 'var(--faint)'};">${Number(state.amount || 0) > potLeft() ? 'ยอดนี้เกินเงินกองกลางที่เหลือ ' + money(potLeft(), TRIP.currency) + ' — บันทึกได้ แต่กองกลางจะติดลบ' : 'ตัดจากเงินกองกลาง ไม่มีใครต้องควักจ่ายเพิ่ม'}</div>` : ''}
+        </div>
+        ${state.payer === POT ? `
+        <div class="field">
+          <label>วิธีหาร</label>
+          <div style="padding:12px 14px;border-radius:14px;background:var(--fill);font-size:12.5px;line-height:1.6;color:var(--muted);">
+            หารตามสัดส่วนเงินที่แต่ละคนลงกองกลางให้อัตโนมัติ${potIn() > 0 ? '' : ' (ยังไม่มีใครลงเงิน จะหารเท่ากันทุกคน)'} — ไม่ต้องติ๊กเอง
+          </div>
+        </div>` : `
+        <div class="field">
+          <label>วิธีหาร</label>
+          <div style="display:flex;gap:6px;">
+            <div class="subtab ${state.splitType === 'equal' ? 'subtab-active' : ''}" id="mEqual">หารเท่ากัน</div>
+            <div class="subtab ${state.splitType === 'exact' ? 'subtab-active' : ''}" id="mExact">ระบุเอง</div>
+          </div>
+        </div>
+        <div id="splitRows">
+          ${splitCandidates().map(m => {
+            const on = state.involved.includes(m.user_id);
+            if (state.splitType === 'equal') {
+              return `<div class="mrow" data-id="${m.user_id}" style="display:flex;align-items:center;gap:10px;padding:8px 0;cursor:pointer;">
+                <div style="width:20px;height:20px;border-radius:6px;border:1.5px solid ${on ? 'var(--green)' : 'var(--border)'};background:${on ? 'var(--green)' : 'transparent'};color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;">${on ? '✓' : ''}</div>
+                <div style="flex:1;font-size:13.5px;color:${on ? 'var(--ink)' : 'var(--faint)'};">${escapeHtml(m.user_id === ME.id ? 'คุณ' : (m.profile ? m.profile.display_name : ''))}</div>
+                <div data-perhead style="font-size:13px;color:${on ? 'var(--ink)' : 'var(--disabled)'};">${on ? money(perHead, TRIP.currency) : '—'}</div>
+              </div>`;
+            } else {
+              return `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;">
+                <div style="flex:1;font-size:13.5px;color:var(--ink);">${escapeHtml(m.user_id === ME.id ? 'คุณ' : (m.profile ? m.profile.display_name : ''))}</div>
+                <input data-exact="${m.user_id}" type="number" inputmode="decimal" placeholder="0" value="${state.exact[m.user_id] || ''}" style="width:100px;height:36px;border-radius:8px;border:1px solid var(--border);padding:0 8px;font-size:13px;text-align:right;">
+              </div>`;
+            }
+          }).join('')}
+        </div>
+        ${state.splitType === 'exact' ? `<div id="mRemain" style="margin-top:6px;font-size:12px;color:${Math.abs(remain) < 0.01 ? 'var(--green)' : 'var(--red)'};">${Math.abs(remain) < 0.01 ? 'ครบพอดี' : (remain > 0 ? 'เหลืออีก ' + money(remain, TRIP.currency) : 'เกินมา ' + money(-remain, TRIP.currency))}</div>` : ''}
+`}
+        <button class="btn btn-primary" id="mSave" style="margin-top:18px;border-radius:24px;">${editing ? 'บันทึกการแก้ไข' : 'บันทึกรายการ'}</button>
+        <button class="btn btn-outline" id="mCancel" style="margin-top:8px;border-radius:24px;">ยกเลิก</button>
+      </div>
+    </div>`;
+
+    document.getElementById('modalBg').addEventListener('click', close);
+    document.getElementById('mCancel').addEventListener('click', close);
+    document.getElementById('mTitle').addEventListener('input', e => state.title = e.target.value);
+    document.getElementById('mAmount').addEventListener('input', e => { state.amount = e.target.value; refreshSplitAmounts(); });
+    document.getElementById('mCat').addEventListener('change', e => state.category = e.target.value);
+    document.getElementById('mPayer').addEventListener('change', e => { state.payer = e.target.value; renderModal(); });
+    const eq = document.getElementById('mEqual');
+    if (eq) eq.addEventListener('click', () => { state.splitType = 'equal'; renderModal(); });
+    const ex = document.getElementById('mExact');
+    if (ex) ex.addEventListener('click', () => { state.splitType = 'exact'; renderModal(); });
+    root.querySelectorAll('.mrow').forEach(row => row.addEventListener('click', () => {
+      const id = row.dataset.id;
+      state.involved = state.involved.includes(id) ? state.involved.filter(x => x !== id) : state.involved.concat([id]);
+      renderModal();
+      refreshSplitAmounts();
+    }));
+    root.querySelectorAll('[data-exact]').forEach(inp => inp.addEventListener('input', e => {
+      state.exact[e.target.dataset.exact] = e.target.value;
+      refreshSplitAmounts();
+      document.querySelectorAll('[data-exact]').forEach(i2 => { if (i2.dataset.exact === e.target.dataset.exact) i2.focus(); });
+    }));
+    document.getElementById('mSave').addEventListener('click', saveExpense);
+  }
+
+  function close() { root.innerHTML = ''; }
+
+  async function saveExpense() {
+    const amount = Number(state.amount);
+    if (!state.title.trim()) { toast('ใส่ชื่อรายการก่อนนะ'); return; }
+    if (!amount || amount <= 0) { toast('ใส่จำนวนเงินให้ถูกต้อง'); return; }
+
+    const fromPot = state.payer === POT;
+
+    let shareRows = [];
+    if (fromPot) {
+      // Pot money belongs to whoever put it in, so spending it costs each
+      // contributor in proportion to what they contributed. With an empty pot
+      // there is nothing to weigh by, so fall back to an even split.
+      const by = potByMember();
+      const total = potIn();
+      const weights = total > 0
+        ? Object.keys(by).map(id => ({ user_id: id, w: by[id] / total }))
+        : travelers().map(m => ({ user_id: m.user_id, w: 1 / (travelers().length || 1) }));
+      let assigned = 0;
+      shareRows = weights.map((x, i) => {
+        const isLast = i === weights.length - 1;
+        const amt = isLast ? Math.round((amount - assigned) * 100) / 100 : Math.round(amount * x.w * 100) / 100;
+        assigned += amt;
+        return { user_id: x.user_id, amount: amt };
+      }).filter(s => s.amount > 0);
+      if (!shareRows.length) { toast('ยังไม่มีสมาชิกให้หารค่าใช้จ่ายนี้'); return; }
+    } else if (state.splitType === 'equal') {
+      if (!state.involved.length) { toast('เลือกคนที่ร่วมจ่ายอย่างน้อย 1 คน'); return; }
+      const per = Math.round((amount / state.involved.length) * 100) / 100;
+      let assigned = 0;
+      shareRows = state.involved.map((id, i) => {
+        const isLast = i === state.involved.length - 1;
+        const amt = isLast ? Math.round((amount - assigned) * 100) / 100 : per;
+        assigned += amt;
+        return { user_id: id, amount: amt };
+      });
+    } else {
+      const exactSum = splitCandidates().reduce((a, m) => a + Number(state.exact[m.user_id] || 0), 0);
+      if (Math.abs(exactSum - amount) > 0.5) { toast('ยอดที่แบ่งไม่เท่ากับยอดรวม'); return; }
+      shareRows = splitCandidates().filter(m => Number(state.exact[m.user_id] || 0) > 0)
+        .map(m => ({ user_id: m.user_id, amount: Number(state.exact[m.user_id]) }));
+    }
+
+    const saveBtn = document.getElementById('mSave');
+    const label = editing ? 'บันทึกการแก้ไข' : 'บันทึกรายการ';
+    saveBtn.disabled = true; saveBtn.textContent = 'กำลังบันทึก...';
+
+    const fields = {
+      payer_id: fromPot ? null : state.payer, paid_from_pot: fromPot,
+      title: state.title.trim(), amount,
+      category: state.category, split_type: fromPot ? 'exact' : state.splitType,
+    };
+
+    let expenseId;
+    if (editing) {
+      const { error } = await sb.from('expenses').update(fields).eq('id', existing.id);
+      if (error) { toast('บันทึกไม่สำเร็จ: ' + error.message); saveBtn.disabled = false; saveBtn.textContent = label; return; }
+      expenseId = existing.id;
+      // Shares are rewritten wholesale: the split may have changed shape entirely.
+      await sb.from('expense_shares').delete().eq('expense_id', expenseId);
+    } else {
+      const { data: expense, error } = await sb.from('expenses')
+        .insert(Object.assign({ trip_id: tripId, created_by: ME.id }, fields)).select().single();
+      if (error) { toast('บันทึกไม่สำเร็จ: ' + error.message); saveBtn.disabled = false; saveBtn.textContent = label; return; }
+      expenseId = expense.id;
+    }
+
+    const { error: shareErr } = await sb.from('expense_shares')
+      .insert(shareRows.map(s => ({ expense_id: expenseId, user_id: s.user_id, amount: s.amount })));
+    if (shareErr) { toast('บันทึกส่วนแบ่งไม่สำเร็จ: ' + shareErr.message); }
+
+    toast(editing ? 'แก้ไขรายการแล้ว' : 'เพิ่มรายการแล้ว');
+    close();
+    await fetchAll(); render();
+  }
+
+  renderModal();
+}
+
+function escapeHtml(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+function escapeAttr(s) { return String(s || '').replace(/"/g, '&quot;'); }
+
+load();
+</script>
+</body>
+</html>

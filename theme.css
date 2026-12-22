@@ -1,0 +1,227 @@
+/* ===== Trip Split — theme (light + dark) + app shell =====
+   Loaded AFTER style.css on every page. Light values mirror style.css;
+   the dark set is applied by [data-theme="dark"] on <html>, which
+   initTheme() (app.js) sets before first paint. */
+
+:root{
+  --bg:#EFEDE8; --app:#F6F5F2; --ink:#16201C;
+  --green:#1F6F5C; --green-d:#175647; --green-text:#1F6F5C; --green-tint:#EDF2F0;
+  --muted:#5E6A65; --faint:#8C948F; --disabled:#C3C8C5;
+  --card:#ffffff; --raised:#ffffff; --input:#FBFAF8;
+  --fill:#F1EFEB; --fill-strong:#E5E2DC;
+  --border:rgba(22,32,28,.1); --border-strong:rgba(22,32,28,.14);
+  --red:#B3452B;
+  --hero:#16201C; --hero-ink:#ffffff;
+  --toast-bg:#16201C; --toast-fg:#ffffff;
+  --overlay:rgba(22,32,28,.45);
+  --shadow-sheet:0 14px 30px rgba(16,24,20,.22);
+  color-scheme:light;
+}
+
+html[data-theme="dark"]{
+  --bg:#0F1512; --app:#0F1512; --ink:#EAEFEC;
+  --green:#1F6F5C; --green-d:#175647; --green-text:#5FC2A2; --green-tint:rgba(31,111,92,.2);
+  --muted:#9AA6A0; --faint:#8E9A94; --disabled:#4E5A54;
+  --card:#19221E; --raised:#1D2721; --input:#131A17;
+  --fill:#232E29; --fill-strong:#2C3833;
+  --border:rgba(255,255,255,.1); --border-strong:rgba(255,255,255,.16);
+  --red:#E58A6E;
+  --hero:#232E29; --hero-ink:#EAEFEC;
+  --toast-bg:#232E29; --toast-fg:#ffffff;
+  --overlay:rgba(0,0,0,.62);
+  --shadow-sheet:0 14px 30px rgba(0,0,0,.5);
+  color-scheme:dark;
+}
+
+/* ---------- Re-point everything style.css hard-coded to light ---------- */
+html,body{background:var(--bg);color:var(--ink);}
+html[data-theme="dark"] body{background:#0C100E;}
+.phone{background:var(--app);}
+.card{background:var(--card);border-color:var(--border);}
+.card:hover{border-color:rgba(31,111,92,.45);}
+.card-static:hover{border-color:var(--border);}
+a{color:var(--green-text);}
+.topbar h1,.headbar .title{color:var(--ink);}
+.topbar .eyebrow{color:var(--faint);}
+.field label{color:var(--muted);}
+.field input,.field select,.modal-sheet input,.modal-sheet select{
+  background:var(--input);color:var(--ink);border-color:var(--border-strong);
+}
+.field input::placeholder,.modal-sheet input::placeholder{color:var(--disabled);}
+.btn-primary{background:var(--green);color:#fff;}
+.btn-primary:disabled{background:var(--fill-strong);color:var(--faint);}
+.btn-outline{background:var(--card);border:1px solid var(--border-strong);color:var(--ink);}
+.btn-google{background:#fff;color:#16201C;}
+html[data-theme="dark"] .btn-google{background:#EAEFEC;color:#0A100D;border-color:transparent;}
+.btn-danger{background:var(--card);border:1px solid rgba(179,69,43,.35);color:var(--red);}
+html[data-theme="dark"] .btn-danger{border-color:rgba(229,138,110,.4);}
+.tabbar{background:var(--card);border-top:1px solid var(--border);}
+.tab{color:var(--faint);}
+.tab-active{color:var(--green-text);background:var(--green-tint);}
+.subtab{color:var(--muted);}
+.subtab-active{background:var(--raised);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.18);}
+.headbar .back{background:var(--card);border-color:var(--border);color:var(--ink);}
+.pill-open{background:var(--green-tint);color:var(--green-text);}
+.pill-closed{background:var(--fill);color:var(--muted);}
+.pill-pending{background:rgba(180,98,46,.16);color:#D2925C;}
+html[data-theme="light"] .pill-pending{background:rgba(180,98,46,.12);color:#B4622E;}
+.section-label{color:var(--faint);}
+.empty{color:var(--faint);}
+.divider{background:var(--border);}
+.modal-bg{background:var(--overlay);z-index:120;}
+.modal-sheet{background:var(--bg);box-shadow:var(--shadow-sheet);}
+.modal-sheet h3{color:var(--ink);}
+.center-page{color:var(--muted);}
+
+/* Split-type chips inside the expense sheet (were hard-coded white) */
+.modal-sheet .subtab{
+  background:var(--input) !important;color:var(--muted);
+  border:1px solid var(--border-strong);border-radius:12px;font-weight:500;
+}
+.modal-sheet .subtab.subtab-active{
+  background:var(--green-tint) !important;color:var(--green-text);
+  border-color:rgba(31,111,92,.45);font-weight:600;box-shadow:none;
+}
+
+/* ---------- App shell: bottom tab bar locked in place ---------- */
+html,body{height:100%;overflow:hidden;overscroll-behavior:none;}
+.phone{height:100dvh;min-height:0;overflow:hidden;}
+.scroll{-webkit-overflow-scrolling:touch;}
+.phone:has(.tabbar) .scroll{padding-bottom:calc(100px + env(safe-area-inset-bottom,0)) !important;}
+.tabbar{
+  position:fixed;left:50%;transform:translateX(-50%);bottom:0;
+  width:100%;max-width:460px;
+  padding:8px 8px calc(env(safe-area-inset-bottom,0) + 8px);
+  z-index:50;
+}
+
+/* ---------- Tappable things must feel like buttons, not text ---------- */
+.tab,.card,.btn,.subtab,.pill,.copy-btn,.icon-btn,.headbar .back,.seg button,.pick,
+.row-icon,.row-label,.row-value,.acct-name,.acct-badge,.section-label,.qr-drop,
+.topbar h1,.topbar .eyebrow,.tab-icon,.tab-label,.mrow{
+  -webkit-touch-callout:none;-webkit-user-select:none;user-select:none;
+  -webkit-tap-highlight-color:transparent;
+}
+.tab,.card,.btn,.subtab,.copy-btn,.icon-btn,.headbar .back,.seg button,.pick,.qr-drop,.mrow{
+  touch-action:manipulation;
+}
+.tab:active,.card:active,.pick:active,.qr-drop:active{opacity:.72;}
+.copy-btn:active,.icon-btn:active,.headbar .back:active{transform:scale(.96);}
+.copy-btn,.icon-btn,.seg button,.btn{transition:transform .08s ease,background .12s ease;}
+input,textarea,select{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default;}
+
+/* ---------- Account page ---------- */
+.acct-hero{
+  background:var(--card);border:1px solid var(--border);border-radius:20px;
+  padding:20px 18px;display:flex;gap:14px;align-items:center;
+}
+.acct-name{font-size:19px;font-weight:600;letter-spacing:-.01em;color:var(--ink);}
+.acct-email{margin-top:3px;font-size:11.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.acct-badge{
+  margin-top:8px;display:inline-flex;align-items:center;gap:6px;padding:4px 9px;
+  border-radius:999px;background:var(--green-tint);font-size:11px;font-weight:500;color:var(--green-text);
+}
+.acct-badge i{
+  width:14px;height:14px;border-radius:50%;background:var(--green);color:#fff;font-style:normal;
+  display:flex;align-items:center;justify-content:center;font-size:8px;font-weight:700;
+}
+
+.note{
+  margin-top:10px;padding:12px 15px;border-radius:14px;background:var(--fill);
+  font-size:12px;line-height:1.6;color:var(--muted);
+}
+.note strong{color:var(--ink);font-weight:600;}
+
+.rows{background:var(--card);border:1px solid var(--border);border-radius:18px;overflow:hidden;}
+.row{padding:15px 16px;display:flex;align-items:center;gap:12px;}
+.row + .row{border-top:1px solid var(--border);}
+.row-icon{
+  width:38px;height:38px;flex-shrink:0;border-radius:12px;display:flex;align-items:center;
+  justify-content:center;font-size:15px;font-weight:600;background:var(--green-tint);color:var(--green-text);
+}
+.row-icon.neutral{background:var(--fill);color:var(--ink);font-size:12px;}
+.row-body{flex:1;min-width:0;}
+.row-label{font-size:11.5px;color:var(--faint);}
+.row-value{
+  margin-top:3px;font-size:16px;font-weight:500;letter-spacing:.02em;color:var(--ink);
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.icon-btn{
+  width:38px;height:38px;flex-shrink:0;border:none;border-radius:12px;background:var(--fill);
+  color:var(--muted);font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center;
+}
+.copy-btn{
+  flex-shrink:0;height:38px;padding:0 14px;border:none;border-radius:12px;background:var(--green);
+  color:#fff;font-size:13px;font-weight:600;cursor:pointer;
+}
+.copy-btn:active{background:var(--green-d);}
+.copy-btn.ghost{background:var(--fill);color:var(--ink);height:34px;padding:0 12px;border-radius:11px;font-size:12.5px;}
+
+.seg{margin-top:11px;padding:3px;display:flex;gap:3px;background:var(--fill);border-radius:999px;}
+.seg button{
+  flex:1;height:36px;border:none;border-radius:999px;background:transparent;color:var(--muted);
+  font-size:13px;font-weight:600;cursor:pointer;
+}
+.seg button[aria-pressed="true"]{background:var(--raised);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.22);}
+
+/* ---------- QR upload (1:1) + preferred method ---------- */
+.qr-drop{
+  position:relative;width:100%;aspect-ratio:1/1;border-radius:18px;overflow:hidden;
+  background:var(--fill);border:1px dashed var(--border-strong);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  cursor:pointer;text-align:center;padding:20px;
+}
+.qr-drop img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+.qr-drop.has-img{border-style:solid;background:#fff;}
+.qr-drop .hint{font-size:12.5px;line-height:1.55;color:var(--faint);max-width:16em;}
+.qr-drop .plus{
+  width:44px;height:44px;border-radius:22px;background:var(--green-tint);color:var(--green-text);
+  display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:500;
+}
+.qr-actions{margin-top:8px;display:flex;gap:8px;}
+.qr-actions button{
+  flex:1;height:40px;border-radius:20px;border:1px solid var(--border-strong);
+  background:var(--card);color:var(--ink);font-size:13px;font-weight:600;cursor:pointer;
+}
+.qr-actions button.danger{color:var(--red);border-color:rgba(179,69,43,.35);}
+
+.pick{padding:14px 16px;display:flex;align-items:center;gap:12px;cursor:pointer;}
+.pick + .pick{border-top:1px solid var(--border);}
+.pick-dot{
+  width:22px;height:22px;flex-shrink:0;border-radius:50%;border:1.5px solid var(--border-strong);
+  display:flex;align-items:center;justify-content:center;
+}
+.pick[aria-checked="true"] .pick-dot{border-color:var(--green);background:var(--green);}
+.pick-dot i{width:8px;height:8px;border-radius:50%;background:#fff;display:none;}
+.pick[aria-checked="true"] .pick-dot i{display:block;}
+.pick-title{font-size:14.5px;font-weight:500;color:var(--ink);}
+.pick-sub{margin-top:2px;font-size:11.5px;color:var(--faint);}
+.pick[aria-checked="true"] .pick-title{color:var(--green-text);font-weight:600;}
+.pick[aria-disabled="true"]{opacity:.45;}
+
+.tag-pref{
+  display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;
+  background:var(--green-tint);color:var(--green-text);font-size:10.5px;font-weight:600;
+}
+.pay-sheet-qr{width:100%;aspect-ratio:1/1;border-radius:16px;object-fit:cover;background:var(--fill);}
+
+/* Pages with no tab bar (create / trip / join) keep their own bottom spacing */
+/* Pages with no tab bar still need clearance for the home indicator and for
+   the last card's shadow — :has() is unsupported on older WebViews, so the
+   fallback above (100px) is the safe one and this only trims it. */
+.phone:not(:has(.tabbar)) .scroll{padding-bottom:calc(40px + env(safe-area-inset-bottom,0)) !important;}
+
+/* Android WebView shows a copy/search popup on long-press of any text node.
+   Only form fields need selectable text, so opt the whole app out and opt the
+   inputs back in. */
+body,.phone,.modal-sheet,.modal-sheet *,.scroll,.scroll *,.topbar,.topbar *,.headbar,.headbar *{
+  -webkit-touch-callout:none;
+  -webkit-user-select:none;
+  user-select:none;
+}
+input,textarea,select,[contenteditable="true"],
+input *,textarea *{
+  -webkit-touch-callout:default;
+  -webkit-user-select:text;
+  user-select:text;
+}
