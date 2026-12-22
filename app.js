@@ -212,6 +212,15 @@ function maybeShowInstallPrompt() {
   const root = document.getElementById('installPromptRoot');
   if (!root) return;
 
+  // In-app browsers (LINE, Facebook, Instagram) cannot install web apps.
+  if (/ Line\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent)) {
+    renderInstallCard(root, {
+      body: 'ถ้าจะติดตั้ง ให้เปิดลิงก์นี้ใน Chrome (Android) หรือ Safari (iPhone) ก่อน',
+      showButton: false,
+    });
+    return;
+  }
+
   if (isIOSDevice()) {
     renderInstallCard(root, {
       body: 'แตะปุ่ม แชร์ (สี่เหลี่ยมมีลูกศรชี้ขึ้น) ที่แถบด้านล่างของ Safari แล้วเลือก “เพิ่มไปที่หน้าจอโฮม”',
