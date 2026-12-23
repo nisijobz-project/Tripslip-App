@@ -242,3 +242,12 @@ html[data-theme="dark"]{ --faint:#8E9A94; --hero:#0F5446; --red:#E58A6E; --green
 .tab-active{font-weight:700;}
 .hero-balance{margin-top:12px;padding:12px 14px;border-radius:16px;background:var(--card);color:var(--ink);font-size:13px;}
 .hero-balance b{display:block;font-size:22px;}
+
+/* ===== Redesign: dark ===== */
+html[data-theme="dark"]{
+  --bg:#06140F; --app:#06140F; --ink:#EAF5F0; --muted:#A8BDB4; --faint:#8FA69C;
+  --card:#10271F; --raised:#163429; --input:#0C1F18; --fill:#1A382D; --fill-strong:#244A3C;
+  --green:#14866C; --green-d:#0F6B57; --green-text:#6FD6B4; --green-tint:rgba(56,190,148,.18);
+  --hero:#0F6B57; --hero-ink:#ffffff; --border:rgba(160,230,205,.1);
+}
+html[data-theme="dark"] body{background:#06140F;}
