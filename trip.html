@@ -482,7 +482,7 @@ function renderSummary() {
       <div style="margin-top:3px;font-size:12px;opacity:.7;">${fmtDateRange(TRIP.start_date, TRIP.end_date)} · ${MEMBERS.filter(m => m.is_traveler !== false).length} คน</div>
       <div style="margin-top:18px;font-size:12.5px;opacity:.8;">ทั้งทริปใช้ไป</div>
       <div style="font-size:40px;font-weight:700;letter-spacing:-.02em;">${money(total, TRIP.currency)}</div>
-      <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.12);font-size:13.5px;font-weight:600;">${(balances[ME.id] || 0) > 0.5 ? 'คุณได้คืน ' + money(balances[ME.id], TRIP.currency) : (balances[ME.id] || 0) < -0.5 ? 'คุณต้องจ่ายเพิ่ม ' + money(-balances[ME.id], TRIP.currency) : 'ยอดของคุณเรียบร้อยแล้ว'}</div>
+      <div class="hero-balance">${(balances[ME.id] || 0) > 0.5 ? 'คุณได้คืน<b style="color:var(--green-text)">' + money(balances[ME.id], TRIP.currency) + '</b>' : (balances[ME.id] || 0) < -0.5 ? 'คุณต้องจ่ายเพิ่ม<b style="color:var(--red)">' + money(-balances[ME.id], TRIP.currency) + '</b>' : 'ยอดของคุณเรียบร้อยแล้ว'}</div>
     </div>
     ${CONTRIBS.length ? `
     <div class="card" data-goto-pot="1" style="display:flex;align-items:center;gap:12px;cursor:pointer;">

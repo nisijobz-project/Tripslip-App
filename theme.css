@@ -225,3 +225,20 @@ input *,textarea *{
   -webkit-user-select:text;
   user-select:text;
 }
+
+/* ===== Redesign ===== */
+:root{
+  --bg:#F3F6F4; --app:#F3F6F4; --ink:#10251F; --muted:#54655F; --faint:#62736D;
+  --green:#0F6B57; --green-d:#0A5143; --green-text:#0F6B57; --green-tint:#DDEBE5;
+  --hero:#0F6B57; --hero-ink:#ffffff; --border:rgba(16,37,31,.06); --red:#A63A1E;
+}
+html[data-theme="dark"]{ --faint:#8E9A94; --hero:#0F5446; --red:#E58A6E; --green-text:#5FC2A2; --green-tint:rgba(31,111,92,.25); }
+.card,.rows,.acct-hero{border-radius:18px;}
+.btn{height:52px;border-radius:16px;}
+.field input,.field select{height:48px;border-radius:14px;font-size:16px;}
+.topbar h1{font-weight:700;}
+.section-label{font-size:14px;font-weight:700;letter-spacing:0;color:var(--ink);}
+.tab-label{font-size:12px;}
+.tab-active{font-weight:700;}
+.hero-balance{margin-top:12px;padding:12px 14px;border-radius:16px;background:var(--card);color:var(--ink);font-size:13px;}
+.hero-balance b{display:block;font-size:22px;}
