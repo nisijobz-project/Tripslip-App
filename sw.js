@@ -1,4 +1,4 @@
-const CACHE = 'tripsplit-v6';
+const CACHE = 'tripsplit-v8';
 const SHELL = [
   'index.html', 'trips.html', 'create.html', 'trip.html', 'join.html', 'history.html',
   'account.html', 'style.css', 'theme.css', 'app.js', 'manifest.json',
