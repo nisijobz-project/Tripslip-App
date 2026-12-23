@@ -370,8 +370,10 @@ function renderMembers() {
       <span class="pill pill-pending">รอตอบรับ</span>
     </div>`).join('');
 
+  const guests = MEMBERS.filter(m => m.profile && m.profile.is_guest);
   const requests = REQUESTS.map(r => `
-    <div class="card card-static" style="display:flex;align-items:center;gap:8px;">
+    <div class="card card-static" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+      ${guests.length ? '<select data-guest-for="' + r.user_id + '" style="order:9;width:100%;height:44px;border-radius:12px;border:1px solid var(--border-strong);background:var(--input);color:var(--ink);font-size:16px;"><option value="">เป็นสมาชิกใหม่</option>' + guests.map(g => '<option value="' + g.user_id + '">คนนี้คือ ' + escapeHtml(g.profile.display_name) + ' ที่แอดไว้</option>').join('') + '</select>' : ''}
       <div style="flex:1;min-width:0;font-size:14.5px;color:var(--ink);">${escapeHtml(r.name)}</div>
       <button class="btn btn-primary" data-req="${r.user_id}" data-ok="1" style="width:76px;height:36px;">อนุมัติ</button>
       <button class="btn btn-outline" data-req="${r.user_id}" data-ok="0" style="width:76px;height:36px;">ปฏิเสธ</button>
@@ -514,7 +516,12 @@ function bindTabEvents() {
   });
   document.querySelectorAll('[data-req]').forEach(el => el.addEventListener('click', async () => {
     el.disabled = true;
-    const { error } = await sb.rpc('decide_join_request', { p_trip: tripId, p_user: el.dataset.req, p_approve: el.dataset.ok === '1' });
+    const pick = document.querySelector('[data-guest-for="' + el.dataset.req + '"]');
+    const guest = el.dataset.ok === '1' && pick ? pick.value : '';
+    if (guest && !confirm('ย้ายยอดของ ' + P(guest).display_name + ' ไปให้คนนี้ ย้อนกลับไม่ได้ ยืนยัน?')) { el.disabled = false; return; }
+    const { error } = guest
+      ? await sb.rpc('approve_as_guest', { p_trip: tripId, p_user: el.dataset.req, p_guest: guest })
+      : await sb.rpc('decide_join_request', { p_trip: tripId, p_user: el.dataset.req, p_approve: el.dataset.ok === '1' });
     if (error) toast('ทำรายการไม่สำเร็จ: ' + error.message);
     await fetchAll(); render();
   }));
