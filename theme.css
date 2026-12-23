@@ -251,3 +251,25 @@ html[data-theme="dark"]{
   --hero:#0F6B57; --hero-ink:#ffffff; --border:rgba(160,230,205,.1);
 }
 html[data-theme="dark"] body{background:#06140F;}
+
+/* ===== Redesign: layout ===== */
+.hero-full{margin:-14px -16px 14px;padding:22px 20px 24px;background:var(--hero);color:var(--hero-ink);border-radius:0 0 32px 32px;}
+.bal-row{display:flex;align-items:center;gap:12px;padding:12px 14px;margin-bottom:10px;background:var(--card);border-radius:18px;}
+.bottomnav.subtabs{display:flex;align-items:center;justify-content:space-around;gap:2px;margin:0;padding:8px 6px calc(10px + env(safe-area-inset-bottom,0px));background:var(--card);border:0;border-radius:0;flex-shrink:0;}
+.bottomnav .subtab,.bottomnav a{flex:1;min-width:0;height:44px;display:flex;align-items:center;justify-content:center;padding:0;font-size:12px;color:var(--muted);text-decoration:none;background:none;box-shadow:none;border:0;cursor:pointer;}
+.bottomnav .subtab-active{color:var(--green-text);font-weight:700;background:none;box-shadow:none;}
+.bottomnav button{flex:0 0 54px;height:54px;border:0;border-radius:18px;background:#F2C14E;color:#10251F;font-size:30px;line-height:1;cursor:pointer;}
+
+/* ===== Redesign: buttons ===== */
+.btn{font-weight:600;letter-spacing:.01em;border-radius:14px;transition:transform .12s ease,filter .12s ease;}
+.btn:active,.bottomnav button:active{transform:scale(.97);filter:brightness(.94);}
+.btn-primary{background:linear-gradient(180deg,#178F73,#0F6B57);color:#fff;border:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 6px 16px -6px rgba(8,70,55,.7);}
+.btn-outline{background:var(--card);border:1px solid var(--border);box-shadow:0 2px 8px -4px rgba(0,0,0,.3);}
+.slip-pick{display:flex;align-items:center;justify-content:center;height:46px;margin-top:10px;border:1.5px dashed var(--faint);border-radius:14px;font-size:13px;color:var(--muted);cursor:pointer;}
+.bottomnav.subtabs{box-shadow:0 -8px 24px -12px rgba(0,0,0,.35);border-radius:22px 22px 0 0;}
+.bottomnav .subtab,.bottomnav a{flex-direction:column;gap:3px;height:50px;font-size:11px;}
+.bottomnav button{display:flex;align-items:center;justify-content:center;flex:0 0 56px;height:56px;border-radius:28px;background:linear-gradient(180deg,#FFD36B,#F0B93A);box-shadow:0 8px 18px -6px rgba(240,185,58,.65);}
+/* + sits in the exact middle: five equal columns */
+.bottomnav.subtabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));justify-items:center;align-items:center;}
+.bottomnav .subtab{width:100%;}
+.bottomnav button{width:56px;}

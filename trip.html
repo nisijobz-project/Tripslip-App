@@ -23,20 +23,22 @@
     <div class="back" id="btnBack">←</div>
     <div class="title" id="tripTitle">กำลังโหลด...</div>
     <span id="statusPill"></span>
+    <a class="back" href="account.html" aria-label="ฉัน" style="margin-left:8px;color:var(--ink);"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg></a>
     <div class="back" id="btnMenu" style="margin-left:8px;">···</div>
   </div>
   <div id="tripSub" style="padding:2px 16px 0;font-size:12px;color:var(--faint);"></div>
 
-  <div class="subtabs">
-    <div class="subtab" data-tab="members">สมาชิก</div>
-    <div class="subtab" data-tab="expenses">ค่าใช้จ่าย</div>
-    <div class="subtab" data-tab="pot">กองกลาง</div>
-    <div class="subtab" data-tab="summary">สรุป</div>
-  </div>
-
   <div id="fab" style="padding:10px 16px 2px;display:none;gap:8px;"></div>
 
   <div class="scroll" id="scroll"></div>
+
+  <nav class="subtabs bottomnav">
+    <div class="subtab" data-tab="summary"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg><span>สรุป</span></div>
+    <div class="subtab" data-tab="expenses"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg><span>ค่าใช้จ่าย</span></div>
+    <button id="navAdd" aria-label="เพิ่มค่าใช้จ่าย"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <div class="subtab" data-tab="pot"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12M16 14h2"/></svg><span>กองกลาง</span></div>
+    <div class="subtab" data-tab="members"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6M16 5a3 3 0 0 1 0 6M18 14c2 1 3 3 3 6"/></svg><span>สมาชิก</span></div>
+  </nav>
 </div>
 
 <div id="modalRoot"></div>
@@ -46,7 +48,7 @@ let REQUESTS = [];
 let ME = null, TRIP = null, MEMBERS = [], INVITES = [], EXPENSES = [], SHARES = [], SETTLEMENTS = [], CONTRIBS = [];
 let LOAD_ERROR = null;
 const POT = 'pot'; // sentinel payer id for money spent out of the shared pot
-let TAB = qs('tab') || 'expenses';
+let TAB = qs('tab') || 'summary';
 const tripId = qs('id');
 
 function P(userId) {
@@ -132,12 +134,17 @@ function render() {
   if (!TRIP) return;
   document.getElementById('tripTitle').textContent = TRIP.name;
   document.getElementById('tripSub').textContent = fmtDateRange(TRIP.start_date, TRIP.end_date) + ' · ' + TRIP.currency;
+  document.getElementById('tripSub').style.display = TAB === 'summary' ? 'none' : '';
+  document.getElementById('tripTitle').style.visibility = TAB === 'summary' ? 'hidden' : '';
   document.getElementById('statusPill').innerHTML = TRIP.status === 'open'
     ? '<span class="pill pill-open">เปิดอยู่</span>' : '<span class="pill pill-closed">ปิดแล้ว</span>';
   document.querySelectorAll('.subtab').forEach(el => el.classList.toggle('subtab-active', el.dataset.tab === TAB));
   const fab = document.getElementById('fab');
   const canWrite = TRIP.status === 'open';
   const isOwner = TRIP.owner_id === ME.id;
+  const navAdd = document.getElementById('navAdd');
+  navAdd.style.visibility = canWrite ? '' : 'hidden';
+  navAdd.onclick = () => openExpenseModal();
   const parts = [];
 
   if (TAB === 'expenses' && canWrite) {
@@ -145,7 +152,7 @@ function render() {
     parts.push('<button class="btn btn-outline" id="btnAddMany" style="flex:0 0 104px;height:48px;border-radius:24px;font-size:13.5px;">หลายรายการ</button>');
   }
   if (TAB === 'pot' && canWrite) parts.push('<button class="btn btn-primary" id="btnAddContrib" style="flex:1;height:48px;border-radius:24px;">+ เก็บเงินเข้ากองกลาง</button>');
-  if (isOwner) {
+  if (isOwner && (TAB !== 'summary' || !canWrite)) {
     parts.push(canWrite
       ? '<button class="btn btn-danger" id="btnClose" style="' + (parts.length ? 'flex:0 0 116px;' : 'flex:1;') + 'height:48px;border-radius:24px;">ปิดทริป</button>'
       : '<button class="btn btn-primary" id="btnReopen" style="flex:1;height:48px;border-radius:24px;">เปิดทริปอีกครั้ง</button>');
@@ -444,11 +451,11 @@ function renderSummary() {
     const b = balances[m.user_id] || 0;
     const color = b > 0.5 ? 'var(--green)' : (b < -0.5 ? 'var(--red)' : 'var(--faint)');
     const label = b > 0.5 ? 'ได้คืน' : (b < -0.5 ? 'ต้องจ่าย' : 'เท่ากันพอดี');
-    return `<div style="display:flex;align-items:center;gap:10px;padding:9px 0;">
-      ${avatarHtml(m.profile, 30)}
+    return `<div class="bal-row">
+      ${avatarHtml(m.profile, 42)}
       <div style="flex:1;font-size:13.5px;color:var(--ink);">${escapeHtml(m.profile ? m.profile.display_name : '')}${m.user_id === ME.id ? ' (คุณ)' : ''}</div>
       <div style="text-align:right;">
-        <div style="font-size:14px;font-weight:600;color:${color};">${money(Math.abs(b), TRIP.currency)}</div>
+        <div style="font-size:14px;font-weight:600;color:${color};">${b > 0.5 ? '+' : b < -0.5 ? '−' : ''}${money(Math.abs(b), TRIP.currency)}</div>
         <div style="font-size:10.5px;color:var(--faint);">${label}${byMember[m.user_id] ? ' · ลงกองกลาง ' + money(byMember[m.user_id], TRIP.currency) : ''}</div>
       </div>
     </div>`;
@@ -469,7 +476,7 @@ function renderSummary() {
         </div>
         <div style="color:var(--faint);font-size:15px;">›</div>
       </div>
-      ${tr.from === ME.id || (TRIP.owner_id === ME.id && P(tr.from).is_guest) ? `<button class="btn btn-primary" data-confirm="${i}" style="height:38px;margin-top:10px;font-size:13px;">ยืนยันว่าโอนแล้ว</button><label style="display:block;margin-top:8px;font-size:12px;color:var(--muted);">แนบสลิป (ไม่บังคับ)<input type="file" accept="image/*" data-slip="${i}" style="display:block;margin-top:4px;max-width:100%;"></label>` : `<div style="margin-top:8px;font-size:11.5px;color:var(--faint);">รอ ${escapeHtml(P(tr.from).nickname || P(tr.from).display_name)} โอน</div>`}
+      ${tr.from === ME.id || (TRIP.owner_id === ME.id && P(tr.from).is_guest) ? `<button class="btn btn-primary" data-confirm="${i}" style="margin-top:12px;">ยืนยันว่าโอนแล้ว</button><label class="slip-pick"><span>แนบสลิป (ไม่บังคับ)</span><input type="file" accept="image/*" data-slip="${i}" hidden onchange="this.previousElementSibling.textContent = this.files[0] ? 'เลือกสลิปแล้ว ✓' : 'แนบสลิป (ไม่บังคับ)'"></label>` : `<div style="margin-top:8px;font-size:11.5px;color:var(--faint);">รอ ${escapeHtml(P(tr.from).nickname || P(tr.from).display_name)} โอน</div>`}
     </div>`).join('') : '<div class="empty">ยอดลงตัวแล้ว ไม่มีใครติดใคร 🎉</div>';
 
   window.__transfers = transfers;
@@ -479,7 +486,7 @@ function renderSummary() {
   const closeBtn = '';
 
   return `
-    <div class="card card-static" style="background:var(--hero);color:var(--hero-ink);padding:22px 18px;border-radius:22px;">
+    <div class="hero-full">
       <div style="font-size:19px;font-weight:600;">${escapeHtml(TRIP.name)}</div>
       <div style="margin-top:3px;font-size:12px;opacity:.7;">${fmtDateRange(TRIP.start_date, TRIP.end_date)} · ${MEMBERS.filter(m => m.is_traveler !== false).length} คน</div>
       <div style="margin-top:18px;font-size:12.5px;opacity:.8;">ทั้งทริปใช้ไป</div>
@@ -495,8 +502,8 @@ function renderSummary() {
       </div>
       <div style="color:var(--faint);font-size:15px;">›</div>
     </div>` : ''}
-    <div class="section-label">ยอดสุทธิแต่ละคน</div>
-    <div class="card card-static">${balRows}</div>
+    <div class="section-label">ใครต้องจ่าย ใครได้คืน</div>
+    ${balRows}
     <div class="section-label">ใครโอนให้ใคร</div>
     ${transferRows}
     ${SETTLEMENTS.length ? '<div class="section-label">โอนแล้ว</div>' + SETTLEMENTS.map(s => `
