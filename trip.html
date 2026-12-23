@@ -92,7 +92,7 @@ async function fetchAll() {
   TRIP = trip;
 
   const { data: members, error: memErr } = await sb.from('trip_members')
-    .select('user_id, role, is_traveler, profile:profiles!trip_members_user_id_profiles_fkey(id,display_name,avatar_url,email,nickname,phone,bank_code,bank_account,account_holder,qr_url,pay_method)')
+    .select('user_id, role, is_traveler, profile:profiles!trip_members_user_id_profiles_fkey(id,display_name,avatar_url,email,nickname,phone,bank_code,bank_account,account_holder,qr_url,pay_method,is_guest)')
     .eq('trip_id', tripId);
   if (memErr) { toast('โหลดสมาชิกไม่สำเร็จ: ' + memErr.message); }
   MEMBERS = members || [];
@@ -268,7 +268,7 @@ async function removeMember(uid) {
 
 // For when the organiser can't go: pick a member to take over the trip.
 function openTransferModal() {
-  const others = MEMBERS.filter(m => m.user_id !== ME.id);
+  const others = MEMBERS.filter(m => m.user_id !== ME.id && !(m.profile && m.profile.is_guest));
   const root = document.getElementById('modalRoot');
   if (!others.length) { toast('ยังไม่มีสมาชิกคนอื่นในทริป — เชิญเพื่อนเข้ามาก่อน'); return; }
 
@@ -396,7 +396,13 @@ function renderMembers() {
   const handover = (TRIP.owner_id === ME.id && MEMBERS.length > 1)
     ? '<div class="card" id="btnHandover" style="display:flex;align-items:center;gap:12px;cursor:pointer;"><div class="row-icon" style="width:36px;height:36px;">⇄</div><div style="flex:1;min-width:0;"><div style="font-size:14px;font-weight:600;color:var(--ink);">ไปไม่ได้แล้ว?</div><div style="margin-top:2px;font-size:11.5px;color:var(--faint);">โอนทริปให้เพื่อนดูแลต่อ ทริปยังเดินต่อได้ตามปกติ</div></div><div style="color:var(--faint);font-size:15px;">›</div></div>'
     : '';
-  return `<div class="section-label">เข้าร่วมแล้ว (${MEMBERS.length}) · ไปทริป ${MEMBERS.filter(m => m.is_traveler !== false).length} คน</div>${staleBox}${requests ? '<div class="section-label">รออนุมัติ</div>' + requests : ''}${handover}${rows}
+  const guestBox = (TRIP.owner_id === ME.id && TRIP.status === 'open') ? `
+    <div class="card card-static" style="display:flex;gap:8px;">
+      <input id="guestName" maxlength="40" placeholder="ชื่อเพื่อนที่ไม่ได้ใช้แอป" style="flex:1;min-width:0;height:40px;border-radius:10px;border:1px solid var(--border-strong);background:var(--input);color:var(--ink);padding:0 10px;font-size:16px;">
+      <button class="btn btn-primary" id="btnAddGuest" style="width:72px;height:40px;">เพิ่ม</button>
+    </div>` : '';
+
+  return `${guestBox}<div class="section-label">เข้าร่วมแล้ว (${MEMBERS.length}) · ไปทริป ${MEMBERS.filter(m => m.is_traveler !== false).length} คน</div>${staleBox}${requests ? '<div class="section-label">รออนุมัติ</div>' + requests : ''}${handover}${rows}
     ${pending ? '<div class="section-label">รอตอบรับ</div>' + pending : ''}
     ${inviteBox}`;
 }
@@ -461,7 +467,7 @@ function renderSummary() {
         </div>
         <div style="color:var(--faint);font-size:15px;">›</div>
       </div>
-      ${tr.from === ME.id ? `<button class="btn btn-primary" data-confirm="${i}" style="height:38px;margin-top:10px;font-size:13px;">ยืนยันว่าโอนแล้ว</button><label style="display:block;margin-top:8px;font-size:12px;color:var(--muted);">แนบสลิป (ไม่บังคับ)<input type="file" accept="image/*" data-slip="${i}" style="display:block;margin-top:4px;max-width:100%;"></label>` : `<div style="margin-top:8px;font-size:11.5px;color:var(--faint);">รอ ${escapeHtml(P(tr.from).nickname || P(tr.from).display_name)} โอน</div>`}
+      ${tr.from === ME.id || (TRIP.owner_id === ME.id && P(tr.from).is_guest) ? `<button class="btn btn-primary" data-confirm="${i}" style="height:38px;margin-top:10px;font-size:13px;">ยืนยันว่าโอนแล้ว</button><label style="display:block;margin-top:8px;font-size:12px;color:var(--muted);">แนบสลิป (ไม่บังคับ)<input type="file" accept="image/*" data-slip="${i}" style="display:block;margin-top:4px;max-width:100%;"></label>` : `<div style="margin-top:8px;font-size:11.5px;color:var(--faint);">รอ ${escapeHtml(P(tr.from).nickname || P(tr.from).display_name)} โอน</div>`}
     </div>`).join('') : '<div class="empty">ยอดลงตัวแล้ว ไม่มีใครติดใคร 🎉</div>';
 
   window.__transfers = transfers;
@@ -512,6 +518,16 @@ function bindTabEvents() {
     if (error) toast('ทำรายการไม่สำเร็จ: ' + error.message);
     await fetchAll(); render();
   }));
+  const guestBtn = document.getElementById('btnAddGuest');
+  if (guestBtn) guestBtn.addEventListener('click', async () => {
+    const name = document.getElementById('guestName').value.trim();
+    if (!name) { toast('ใส่ชื่อก่อนนะ'); return; }
+    guestBtn.disabled = true;
+    const { error } = await sb.rpc('add_guest', { p_trip: tripId, p_name: name });
+    if (error) { toast('เพิ่มไม่สำเร็จ: ' + error.message); guestBtn.disabled = false; return; }
+    toast('เพิ่ม ' + name + ' แล้ว');
+    await fetchAll(); render();
+  });
   const inviteBtn = document.getElementById('btnInviteEmail');
   if (inviteBtn) inviteBtn.addEventListener('click', async () => {
     const inp = document.getElementById('inviteEmail');
