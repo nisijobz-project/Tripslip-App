@@ -296,3 +296,6 @@ html[data-theme="dark"] body{background:#06140F;}
 input[type=date]{min-width:0;width:100%;box-sizing:border-box;}
 .phone div:has(> input[type=date]){min-width:0;}
 .phone input{background:var(--input) !important;color:var(--ink);}
+/* Pin the app to the visible window. No vh/dvh: in the installed Android app
+   they came out taller than the screen and pushed the bottom bar off it. */
+.phone:has(> .scroll){position:fixed;top:0;bottom:0;left:0;right:0;margin:0 auto;height:auto;width:100%;}
