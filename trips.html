@@ -29,7 +29,7 @@
   <div id="installPromptRoot"></div>
 
   <div class="scroll" id="scroll">
-    <button class="btn btn-primary" id="btnNew" style="margin-top:4px;">+ สร้างทริปใหม่</button>
+    <button class="btn btn-primary" id="btnNew" style="margin-top:4px;display:none;">+ สร้างทริปใหม่</button>
 
     <div id="joinBox" style="display:none;margin-top:12px;padding:12px 14px;border-radius:14px;background:rgba(31,111,92,.1);font-size:13px;color:var(--green-d);">
       มีลิงก์เชิญค้างอยู่ — <a href="#" id="joinLink" style="font-weight:600;">กดเพื่อเข้าร่วมทริป</a>
@@ -69,6 +69,7 @@ async function load() {
   }
 
   document.getElementById('btnNew').addEventListener('click', () => location.href = 'create.html');
+  sb.rpc('can_create_trip').then(({ data }) => { if (data) document.getElementById('btnNew').style.display = ''; });
 
   const { data: memberRows, error } = await sb
     .from('trip_members')
@@ -81,7 +82,7 @@ async function load() {
   const trips = (memberRows || []).map(r => r.trips).filter(Boolean);
 
   if (!trips.length) {
-    list.innerHTML = '<div class="empty">ยังไม่มีทริปที่เปิดอยู่<br>กด “สร้างทริปใหม่” เพื่อเริ่มต้น</div>';
+    list.innerHTML = '<div class="empty">ยังไม่มีทริปที่เปิดอยู่</div>';
     return;
   }
 
@@ -92,14 +93,10 @@ async function load() {
   (counts || []).forEach(c => countMap[c.trip_id] = (countMap[c.trip_id] || 0) + 1);
 
   list.innerHTML = trips.map(t => `
-    <div class="card" data-id="${t.id}">
-      <div style="display:flex;align-items:center;gap:10px;">
-        <div style="flex:1;min-width:0;">
-          <div style="font-size:15.5px;font-weight:600;color:var(--ink);">${escapeHtml(t.name)}</div>
-          <div style="margin-top:3px;font-size:12px;color:var(--faint);">${fmtDateRange(t.start_date, t.end_date)} · ${countMap[t.id] || 1} คน${t.owner_id === ME.id ? ' · คุณเป็นเจ้าของ' : ''}</div>
-        </div>
-        <span class="pill pill-open">เปิดอยู่</span>
-      </div>
+    <div class="card trip-card" data-id="${t.id}">
+      <div class="trip-top"><span class="trip-pill">เปิดอยู่</span>${t.owner_id === ME.id ? '<span>คุณเป็นเจ้าของ</span>' : ''}</div>
+      <div class="trip-name">${escapeHtml(t.name)}</div>
+      <div class="trip-foot"><span>${fmtDateRange(t.start_date, t.end_date)} · ${countMap[t.id] || 1} คน</span><span class="trip-go" aria-hidden="true">→</span></div>
     </div>`).join('');
 
   list.querySelectorAll('.card').forEach(el => {

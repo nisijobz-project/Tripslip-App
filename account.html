@@ -48,7 +48,7 @@
           <div class="row-label">พร้อมเพย์ · เบอร์โทร</div>
           <div class="row-value" id="phoneValue">—</div>
         </div>
-        <button class="icon-btn" id="phoneEye" aria-label="แสดง/ซ่อนเบอร์โทร">⌢</button>
+        <button class="icon-btn" id="phoneEye" aria-label="แสดง/ซ่อนเบอร์โทร"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
         <button class="copy-btn" id="phoneCopy">คัดลอก</button>
       </div>
       <div class="row">
@@ -57,7 +57,7 @@
           <div class="row-label" id="bankLabel">ธนาคาร</div>
           <div class="row-value" id="acctValue">—</div>
         </div>
-        <button class="icon-btn" id="acctEye" aria-label="แสดง/ซ่อนเลขบัญชี">⌢</button>
+        <button class="icon-btn" id="acctEye" aria-label="แสดง/ซ่อนเลขบัญชี"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
         <button class="copy-btn" id="acctCopy">คัดลอก</button>
       </div>
       <div class="row">
@@ -227,8 +227,8 @@ function paint() {
   document.getElementById('phoneValue').textContent = P.phone ? (show.phone ? P.phone : maskDigits(P.phone, 4)) : 'ยังไม่ได้ใส่เบอร์';
   document.getElementById('acctValue').textContent = P.bank_account ? (show.acct ? P.bank_account : maskDigits(P.bank_account, 4)) : 'ยังไม่ได้ใส่เลขบัญชี';
   document.getElementById('holderValue').textContent = P.account_holder || '—';
-  document.getElementById('phoneEye').textContent = show.phone ? '⌣' : '⌢';
-  document.getElementById('acctEye').textContent = show.acct ? '⌣' : '⌢';
+  document.getElementById('phoneEye').style.color = show.phone ? 'var(--green-text)' : '';
+  document.getElementById('acctEye').style.color = show.acct ? 'var(--green-text)' : '';
 
   paintQr();
   paintPref();

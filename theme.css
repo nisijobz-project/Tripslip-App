@@ -273,3 +273,26 @@ html[data-theme="dark"] body{background:#06140F;}
 .bottomnav.subtabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));justify-items:center;align-items:center;}
 .bottomnav .subtab{width:100%;}
 .bottomnav button{width:56px;}
+/* ===== Redesign: home ===== */
+.trip-card{padding:18px;margin-bottom:14px;border:0;border-radius:24px;background:linear-gradient(140deg,#178F73,#0A5143);color:#fff;box-shadow:0 12px 24px -14px rgba(8,70,55,.9);cursor:pointer;}
+.trip-top,.trip-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;}
+.trip-pill{padding:4px 12px;border-radius:20px;background:rgba(255,255,255,.18);}
+.trip-name{margin:18px 0 8px;font-size:22px;font-weight:700;line-height:1.35;}
+.trip-go{flex-shrink:0;width:38px;height:38px;border-radius:19px;background:#F2C14E;color:#10251F;display:flex;align-items:center;justify-content:center;font-size:20px;}
+.tabbar{border-radius:22px 22px 0 0;box-shadow:0 -8px 24px -12px rgba(0,0,0,.35);}
+.tab{gap:4px;min-height:50px;justify-content:center;}
+.tab-label{font-size:11px;}
+/* ===== Layout: app fills the screen, only the middle scrolls ===== */
+.phone:has(> .scroll){height:100vh;height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;}
+.phone > .scroll{flex:1;min-height:0;overflow-y:auto;padding-bottom:24px;}
+.phone > .tabbar,.phone > .bottomnav{flex-shrink:0;position:static;}
+.tabbar,.bottomnav.subtabs{border-radius:0;box-shadow:none;border-top:1px solid var(--border);padding-bottom:calc(8px + env(safe-area-inset-bottom,0px));}
+.hero-full{padding:14px 20px 18px;border-radius:0 0 24px 24px;}
+.bal-row{margin-bottom:6px;padding:10px 12px;border-radius:14px;}
+.link-btn{display:block;width:100%;min-height:44px;margin-top:8px;border:0;background:none;color:var(--green-text);font:inherit;font-size:14px;font-weight:600;cursor:pointer;}
+.btn{white-space:nowrap;}
+.phone > .tabbar{left:auto;transform:none;width:100%;max-width:none;box-sizing:border-box;}
+.phone:has(> .tabbar) > .scroll{padding-bottom:24px !important;}
+input[type=date]{min-width:0;width:100%;box-sizing:border-box;}
+.phone div:has(> input[type=date]){min-width:0;}
+.phone input{background:var(--input) !important;color:var(--ink);}

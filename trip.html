@@ -144,19 +144,11 @@ function render() {
   const isOwner = TRIP.owner_id === ME.id;
   const navAdd = document.getElementById('navAdd');
   navAdd.style.visibility = canWrite ? '' : 'hidden';
-  navAdd.onclick = () => openExpenseModal();
+  navAdd.onclick = () => TAB === 'pot' ? openContribModal() : openExpenseModal();
+  navAdd.setAttribute('aria-label', TAB === 'pot' ? 'เก็บเงินเข้ากองกลาง' : 'เพิ่มค่าใช้จ่าย');
   const parts = [];
 
-  if (TAB === 'expenses' && canWrite) {
-    parts.push('<button class="btn btn-primary" id="btnAddExpense" style="flex:1;height:48px;border-radius:24px;">+ เพิ่มค่าใช้จ่าย</button>');
-    parts.push('<button class="btn btn-outline" id="btnAddMany" style="flex:0 0 104px;height:48px;border-radius:24px;font-size:13.5px;">หลายรายการ</button>');
-  }
-  if (TAB === 'pot' && canWrite) parts.push('<button class="btn btn-primary" id="btnAddContrib" style="flex:1;height:48px;border-radius:24px;">+ เก็บเงินเข้ากองกลาง</button>');
-  if (isOwner && (TAB !== 'summary' || !canWrite)) {
-    parts.push(canWrite
-      ? '<button class="btn btn-danger" id="btnClose" style="' + (parts.length ? 'flex:0 0 116px;' : 'flex:1;') + 'height:48px;border-radius:24px;">ปิดทริป</button>'
-      : '<button class="btn btn-primary" id="btnReopen" style="flex:1;height:48px;border-radius:24px;">เปิดทริปอีกครั้ง</button>');
-  }
+  if (!canWrite && isOwner) parts.push('<button class="btn btn-primary" id="btnReopen" style="flex:1;">เปิดทริปอีกครั้ง</button>');
 
   if (parts.length) {
     fab.style.display = 'flex';
@@ -184,6 +176,10 @@ function render() {
   else if (TAB === 'pot') el.innerHTML = banner + renderPot();
   else el.innerHTML = banner + renderSummary();
 
+  if (TAB === 'expenses' && canWrite) {
+    el.insertAdjacentHTML('beforeend', '<button class="link-btn" id="btnAddMany">เพิ่มหลายรายการพร้อมกัน</button>');
+    document.getElementById('btnAddMany').addEventListener('click', () => openBatchModal());
+  }
   bindTabEvents();
 }
 
@@ -396,7 +392,7 @@ function renderMembers() {
         <input readonly value="${link}" style="flex:1;height:40px;border-radius:10px;border:1px solid var(--border);padding:0 10px;font-size:12px;color:var(--muted);">
         <button class="btn btn-outline" id="btnCopyLink" style="width:70px;height:40px;">คัดลอก</button>
       </div>
-      <div style="display:flex;gap:8px;margin-top:8px;">
+      <div hidden data-style="display:flex;gap:8px;margin-top:8px;">
         <input id="inviteEmail" type="email" placeholder="อีเมล Gmail ของเพื่อน" style="flex:1;height:40px;border-radius:10px;border:1px solid var(--border);padding:0 10px;font-size:13px;">
         <button class="btn btn-outline" id="btnInviteEmail" style="width:70px;height:40px;">เพิ่ม</button>
       </div>
@@ -417,11 +413,11 @@ function renderMembers() {
 }
 
 function renderExpenses() {
-  if (!EXPENSES.length) return '<div class="empty">ยังไม่มีรายการค่าใช้จ่าย<br>' + (TRIP.status === 'open' ? 'กดปุ่ม “+ เพิ่มค่าใช้จ่าย” ด้านบน' : '') + '</div>';
+  if (!EXPENSES.length) return '<div class="empty">ยังไม่มีรายการค่าใช้จ่าย<br>' + (TRIP.status === 'open' ? 'กดปุ่ม + ด้านล่างเพื่อเพิ่มรายการ' : '') + '</div>';
   const catName = id => (CATS.find(c => c.id === id) || { name: 'อื่นๆ' }).name;
   return EXPENSES.map(e => `
     <div class="card" data-expense="${e.id}" style="display:flex;align-items:center;gap:12px;cursor:pointer;">
-      ${e.paid_from_pot ? '<div class="row-icon" style="width:38px;height:38px;">ฅ</div>' : avatarHtml(e.payer)}
+      ${e.paid_from_pot ? '<div class="row-icon" style="width:38px;height:38px;"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v13H3zM3 7l12-4v4M16 14h2"/></svg></div>' : avatarHtml(e.payer)}
       <div style="flex:1;min-width:0;">
         <div style="font-size:14.5px;font-weight:600;color:var(--ink);">${escapeHtml(e.title)}</div>
         <div style="font-size:12px;color:var(--faint);">${e.paid_from_pot ? 'จ่ายจากกองกลาง' : escapeHtml(e.payer ? e.payer.display_name : '') + ' จ่าย'} · ${catName(e.category)}</div>
@@ -495,7 +491,7 @@ function renderSummary() {
     </div>
     ${CONTRIBS.length ? `
     <div class="card" data-goto-pot="1" style="display:flex;align-items:center;gap:12px;cursor:pointer;">
-      <div class="row-icon" style="width:38px;height:38px;">ฅ</div>
+      <div class="row-icon" style="width:38px;height:38px;"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v13H3zM3 7l12-4v4M16 14h2"/></svg></div>
       <div style="flex:1;min-width:0;">
         <div style="font-size:14px;font-weight:600;color:var(--ink);">เงินกองกลางคงเหลือ ${money(potLeft(), TRIP.currency)}</div>
         <div style="margin-top:2px;font-size:11.5px;color:var(--faint);">เก็บมา ${money(potIn(), TRIP.currency)} · ใช้ไป ${money(potOut(), TRIP.currency)}</div>
@@ -756,11 +752,11 @@ function renderPot() {
         <div style="font-size:15px;font-weight:600;color:var(--green-text);">+${money(c.amount, TRIP.currency)}</div>
         <div style="margin-top:2px;font-size:10.5px;color:var(--faint);">${canEditContrib(c) ? "แตะเพื่อแก้ไข / ลบ" : "แตะเพื่อดู"}</div>
       </div>
-    </div>`).join("") : '<div class="empty">ยังไม่มีใครลงเงินกองกลาง<br>' + (TRIP.status === "open" ? 'กดปุ่ม “+ เก็บเงินเข้ากองกลาง” ด้านบน' : "") + '</div>';
+    </div>`).join("") : '<div class="empty">ยังไม่มีใครลงเงินกองกลาง<br>' + (TRIP.status === "open" ? 'กดปุ่ม + ด้านล่างเพื่อเก็บเงิน' : "") + '</div>';
 
   const spentRows = spent.length ? spent.map(e => `
     <div class="card" data-expense="${e.id}" style="display:flex;align-items:center;gap:12px;cursor:pointer;">
-      <div class="row-icon" style="width:34px;height:34px;border-radius:11px;">ฅ</div>
+      <div class="row-icon" style="width:34px;height:34px;border-radius:11px;"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v13H3zM3 7l12-4v4M16 14h2"/></svg></div>
       <div style="flex:1;min-width:0;">
         <div style="font-size:14px;font-weight:600;color:var(--ink);">${escapeHtml(e.title)}</div>
         <div style="font-size:11.5px;color:var(--faint);">จ่ายจากกองกลาง · ${(CATS.find(c => c.id === e.category) || { name: "อื่นๆ" }).name}</div>
